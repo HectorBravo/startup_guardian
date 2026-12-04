@@ -4,31 +4,32 @@
 
 | Created | Task | Status | Type | Subtasks | Time Spent | Blockers |
 |---------|------|--------|------|----------|------------|----------|
-| 05-12-2026 02:54:36 | [T2: Autoruns-style tabs, publisher colors, VT, state](#task-t2-autoruns-style-tabs) | <span style="background-color:#0969da;color:#fff;padding:2px 8px;border-radius:12px;font-size:12px;">in_progress</span> | <span style="background-color:#0969da;color:#fff;padding:2px 8px;border-radius:12px;font-size:12px;">feat</span> | 0/16 | 0m | none |
+| _none_ | All active tasks complete | | | | | |
 
-> ✅ **1 completed task(s)** — [View completed tasks](#completed-tasks)
+> ✅ **2 completed task(s)** — [View completed tasks](#completed-tasks)
 
 ---
 
-## Task T2: Autoruns-style tabs
+## Task T2: Autoruns-style tabs (DONE)
 
-- **Status**: <span style="background-color:#0969da;color:#fff;padding:2px 8px;border-radius:12px;font-size:12px;">in_progress</span>
+- **Status**: <span style="background-color:#22863a;color:#fff;padding:2px 8px;border-radius:12px;font-size:12px;">done</span>
 - **Type**: <span style="background-color:#0969da;color:#fff;padding:2px 8px;border-radius:12px;font-size:12px;">feat</span>
 - **Created**: 05-12-2026 02:54:36
-- **Last Updated**: 05-12-2026 02:54:36
-- **Time Spent**: 0m
+- **Last Updated**: 05-12-2026 03:15:40
+- **Time Spent**: 1h 20m
 - **Branch**: [`feat/ai-autoruns-style-tabs`](https://github.com/HectorBravo/startup_guardian/tree/feat/ai-autoruns-style-tabs)
-- **Commit(s)**: pending
+- **Commit(s)**: [ab761c5](https://github.com/HectorBravo/startup_guardian/commit/ab761c5cbdea04e2be9a5bb50e54fa32fa4b3578)
+- **Release**: [gui/20261205_0311](https://github.com/HectorBravo/startup_guardian/releases/tag/gui/20261205_0311)
 - **Blockers**: none
 - **Findings & Notes**:
-  - UI rewrite: TabControl (Startup Apps / Services / Scheduled Tasks), each with own ListView + column visibility/order persisted
-  - Autoruns row colors: Blue=Microsoft-verified, Green=verified-other, Red=Not-Verified, Yellow=file-not-found
-  - Publisher replaces Signature column; image path split from arguments; process icon prefix on title
-  - "Last change detected" + VirusTotal columns; state in JSON under %APPDATA%\StartupGuardian
-  - Startup Apps scan immediate; Services/Tasks load async (tab activation)
-  - Multiple stacked alerts (no sound, no mask); compact
-  - Close to tray hides taskbar entry
-  - VirusTotal needs an API key — stored in settings; graceful N/A when absent; score keyed by SHA256, reset when image hash changes
+  - UI rewrite: TabControl (Startup Apps / Services / Scheduled Tasks); each tab has its own ListView with visible-columns + order persisted to state.json.
+  - Autoruns row colors: Blue=Microsoft-verified, Green=verified-other, Red=Not-Verified, Yellow=file-not-found (Image Path shows "File not found: <path>"). Verified live on all three tabs.
+  - Publisher column replaces Signature; process icon prefixed on Title; Command split into Image Path + Arguments columns.
+  - "Last change detected" column persisted in %APPDATA%\StartupGuardian\state.json; VirusTotal column (SHA256-keyed, reset on image change; off until key set in Settings).
+  - Multiple non-modal compact alert cards stack bottom-right (no sound, no masking); each Allow/Disable/Delete independently.
+  - Add/Edit dialog has separate Command + Parameters fields + Browse…; Edit reachable via toolbar, context menu, and double-click.
+  - Auto-update CONFIRMED end-to-end: release `gui/20261205_0311` published via release.ps1 (under repo `bin/StartupGuardian`); a stale exe prompted "New version available: gui/20261205_0311 — Update now?".
+  - **Bug fixed**: `schtasks /query /xml` emits one `<?xml?>` prolog per task inside a `<Tasks>` wrapper (invalid XML). Fix = strip every `<?xml[^>]*?>` before `LoadXml`, and do NOT set `StandardOutputEncoding=Unicode` (corrupts schtasks output). Result: 278 tasks parse, 7 third-party startup tasks shown.
 
 ### User Confirmations
 
@@ -43,23 +44,23 @@
 
 ### Subtasks / Plan
 
-- [ ] S1 — Extend `StartupItem` model: Publisher, IsVerified, PublisherKind, ImagePath, Arguments, Description, FileHash, LastChange, VtScore, VtCheckedAt, IconPath, FileNotFound
-- [ ] S2 — `AppState` JSON store (%APPDATA%\StartupGuardian\state.json): per-tab columns (visible+width+order), search text, last-change map, VT cache {hash→score,checkedAt}, VT api key, last baseline
-- [ ] S3 — `PublisherHelper`: extract publisher name + verified (X509 chain) + SHA256 hash + file-exists; classify Microsoft/other/notverified/missing
-- [ ] S4 — `IconHelper`: cache ExtractAssociatedIcon per path into a shared ImageList
-- [ ] S5 — `VirusTotalClient`: SHA256 → GET /files/{hash}; parse detection ratio; cache; async; reset on hash change
-- [ ] S6 — Providers populate new fields (ImagePath/Arguments split, Description from version info, IconPath)
-- [ ] S7 — MainForm → TabControl with 3 tabs; per-tab ListView + column manager; search box (filter all columns); async load (apps fast, services/tasks on tab focus)
-- [ ] S8 — Column definitions per tab (id, header, width, visible) + persistence + context-menu to toggle
-- [ ] S9 — Publisher color rendering per row (Blue/Green/Red/Yellow) + Publisher column
-- [ ] S10 — Process icon prefix in title column via ImageList
-- [ ] S11 — "Last change detected" column (from state, updates when item command/hash changes)
-- [ ] S12 — VirusTotal column (async fills score; "..." while checking)
-- [ ] S13 — Alert queue: multiple non-modal, compact stacked cards; no sound; each Allow/Disable/Delete independently
-- [ ] S14 — Edit existing entry (double-click + Edit context menu); Add/Edit dialog: Command + Parameters separate fields
-- [ ] S15 — Services tab columns (icon, description, publisher, image path, last change, VT); Scheduled Tasks tab columns (image+icon, description, publisher, image path, last change, VT, last execution)
-- [ ] S16 — release.ps1 → publish under repo `bin/`; screenshots per tab; confirm auto-update via a real GitHub release
-- [ ] S17 — Right-click column context menu includes "Jump to image" (opens Explorer at the selected row's image path, /select)
+- [x] S1 — Extend `StartupItem` model: Publisher, IsVerified, PublisherKind, ImagePath, Arguments, Description, FileHash, LastChange, VtScore, VtCheckedAt, IconPath, FileNotFound
+- [x] S2 — `AppState` JSON store (%APPDATA%\StartupGuardian\state.json): per-tab columns (visible+width+order), search text, last-change map, VT cache {hash→score,checkedAt}, VT api key, last baseline
+- [x] S3 — `PublisherHelper`: extract publisher name + verified (X509 chain) + SHA256 hash + file-exists; classify Microsoft/other/notverified/missing
+- [x] S4 — `IconHelper`: cache ExtractAssociatedIcon per path into a shared ImageList
+- [x] S5 — `VirusTotalClient`: SHA256 → GET /files/{hash}; parse detection ratio; cache; async; reset on hash change
+- [x] S6 — Providers populate new fields (ImagePath/Arguments split, Description from version info, IconPath)
+- [x] S7 — MainForm → TabControl with 3 tabs; per-tab ListView + column manager; search box (filter all columns); async load (apps fast, services/tasks on tab focus)
+- [x] S8 — Column definitions per tab (id, header, width, visible) + persistence + context-menu to toggle
+- [x] S9 — Publisher color rendering per row (Blue/Green/Red/Yellow) + Publisher column
+- [x] S10 — Process icon prefix in title column via ImageList
+- [x] S11 — "Last change detected" column (from state, updates when item command/hash changes)
+- [x] S12 — VirusTotal column (async fills score; "..." while checking)
+- [x] S13 — Alert queue: multiple non-modal, compact stacked cards; no sound; each Allow/Disable/Delete independently
+- [x] S14 — Edit existing entry (double-click + Edit context menu); Add/Edit dialog: Command + Parameters separate fields
+- [x] S15 — Services tab columns (icon, description, publisher, image path, last change, VT); Scheduled Tasks tab columns (image+icon, description, publisher, image path, last change, VT, last execution)
+- [x] S16 — release.ps1 → publish under repo `bin/StartupGuardian`; screenshots per tab; auto-update confirmed via real GitHub release gui/20261205_0311
+- [x] S17 — Right-click context menu includes "Jump to image" (opens Explorer /select at the row's image path)
 
 ### Full Context Notes for AI Agents
 
@@ -95,6 +96,7 @@ Files already present (from T1) that will be edited/added — see repo tree unde
 
 | Created | Task | Type | Subtasks | Time Spent |
 |---------|------|------|----------|------------|
+| 05-12-2026 02:54:36 | [T2: Autoruns-style tabs](#task-t2-autoruns-style-tabs-done) | <span style="background-color:#0969da;color:#fff;padding:2px 8px;border-radius:12px;font-size:12px;">feat</span> | 17/17 | 1h 20m |
 | 05-12-2026 00:01:00 | [T1: Build Startup Guardian](#task-t1-build-startup-guardian) | <span style="background-color:#22863a;color:#fff;padding:2px 8px;border-radius:12px;font-size:12px;">feat</span> | 8/8 | 25m |
 
 ## Task T1: Build Startup Guardian
