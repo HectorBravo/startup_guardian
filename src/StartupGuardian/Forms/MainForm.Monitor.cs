@@ -60,6 +60,6 @@ public sealed partial class MainForm
                     await _updateSvc.DownloadAndApplyAsync(info);
             }
         }
-        catch { }
+        catch { /* never disturb startup over an update-check failure */ }
     }
 }
