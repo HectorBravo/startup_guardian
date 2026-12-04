@@ -1,0 +1,129 @@
+using HectorBravo.StartupGuardian.Models;
+using System.Diagnostics;
+using System.Xml;
+
+namespace HectorBravo.StartupGuardian.Providers;
+
+/// <summary>Handles scheduled tasks using schtasks CLI (no COM - avoids native crashes).</summary>
+public sealed class ScheduledTaskProvider : IStartupProvider
+{
+    public IEnumerable<StartupItem> Scan()
+    {
+        var results = new List<StartupItem>();
+        try
+        {
+            var psi = new ProcessStartInfo("schtasks.exe", "/query /xml")
+            {
+                RedirectStandardOutput = true,
+                UseShellExecute = false,
+                CreateNoWindow = true,
+            };
+            using var proc = Process.Start(psi);
+            if (proc == null) return results;
+
+            var output = proc.StandardOutput.ReadToEnd();
+            proc.WaitForExit(15000);
+
+            if (proc.ExitCode != 0 || string.IsNullOrEmpty(output)) return results;
+
+            var doc = new XmlDocument();
+            doc.LoadXml(output);
+            var nsmgr = new XmlNamespaceManager(doc.NameTable);
+            nsmgr.AddNamespace("t", "http://schemas.microsoft.com/windows/2004/02/mit/task");
+
+            foreach (XmlNode taskNode in doc.SelectNodes("//t:Task", nsmgr)!)
+            {
+                try
+                {
+                    var taskName = taskNode.SelectSingleNode("t:RegistrationInfo/t:URI", nsmgr)?.InnerText ?? "";
+                    if (string.IsNullOrEmpty(taskName)) continue;
+
+                    // Skip Microsoft system tasks to reduce noise
+                    if (taskName.StartsWith("\\Microsoft\\", StringComparison.OrdinalIgnoreCase)) continue;
+
+                    // Check for startup triggers (LogonTrigger, BootTrigger, SessionLogonTrigger)
+                    var triggers = taskNode.SelectNodes("t:Triggers/*", nsmgr);
+                    if (triggers == null || triggers.Count == 0) continue;
+
+                    bool isStartup = false;
+                    foreach (XmlNode trigger in triggers)
+                    {
+                        var tag = trigger.LocalName;
+                        if (tag == "LogonTrigger" || tag == "BootTrigger" || tag == "SessionLogonTrigger")
+                        { isStartup = true; break; }
+                    }
+                    if (!isStartup) continue;
+
+                    // Get action
+                    var actions = taskNode.SelectNodes("t:Actions/*", nsmgr);
+                    string command = "";
+                    if (actions != null && actions.Count > 0)
+                    {
+                        var exec = actions[0];
+                        var prog = exec.SelectSingleNode("t:Command", nsmgr)?.InnerText ?? "";
+                        var args = exec.SelectSingleNode("t:Arguments", nsmgr)?.InnerText ?? "";
+                        command = !string.IsNullOrEmpty(args) ? $"\"{prog}\" {args}" : $"\"{prog}\"";
+                    }
+
+                    // Check enabled state
+                    var stateNode = taskNode.SelectSingleNode("t:Settings/t:Enabled", nsmgr);
+                    bool enabled = stateNode == null || stateNode.InnerText.Equals("true", StringComparison.OrdinalIgnoreCase);
+
+                    results.Add(new StartupItem
+                    {
+                        Name = Path.GetFileName(taskName),
+                        Command = command,
+                        Location = LocationKind.ScheduledTask,
+                        LocationDisplay = "Scheduled Task",
+                        IsEnabled = enabled,
+                        IsTask = true,
+                        TaskPath = taskName,
+                    });
+                }
+                catch { }
+            }
+        }
+        catch { }
+        return results;
+    }
+
+    public void Disable(StartupItem item)
+    {
+        if (!item.IsTask || item.TaskPath == null) return;
+        try
+        {
+            var psi = new ProcessStartInfo("schtasks.exe", $"/change /tn \"{item.TaskPath}\" /disable")
+            { UseShellExecute = false, CreateNoWindow = true };
+            Process.Start(psi)?.WaitForExit(5000);
+        }
+        catch { }
+    }
+
+    public void Enable(StartupItem item)
+    {
+        if (!item.IsTask || item.TaskPath == null) return;
+        try
+        {
+            var psi = new ProcessStartInfo("schtasks.exe", $"/change /tn \"{item.TaskPath}\" /enable")
+            { UseShellExecute = false, CreateNoWindow = true };
+            Process.Start(psi)?.WaitForExit(5000);
+        }
+        catch { }
+    }
+
+    public void Delete(StartupItem item)
+    {
+        if (!item.IsTask || item.TaskPath == null) return;
+        try
+        {
+            var psi = new ProcessStartInfo("schtasks.exe", $"/delete /tn \"{item.TaskPath}\" /f")
+            { UseShellExecute = false, CreateNoWindow = true };
+            Process.Start(psi)?.WaitForExit(5000);
+        }
+        catch { }
+    }
+
+    public void Add(string name, string command, string comment, LocationKind location)
+        => throw new NotImplementedException("Adding scheduled tasks from GUI not supported yet.");
+}
+

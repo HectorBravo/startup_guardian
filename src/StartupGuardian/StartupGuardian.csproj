@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <UseWindowsForms>true</UseWindowsForms>
+    <AssemblyName>StartupGuardian</AssemblyName>
+    <RootNamespace>HectorBravo.StartupGuardian</RootNamespace>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ReleaseInfoFile>$(MSBuildProjectDirectory)\releaseinfo.txt</ReleaseInfoFile>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="$(ReleaseInfoFile)" LogicalName="releaseinfo.txt" Condition="Exists('$(ReleaseInfoFile)')" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="System.ServiceProcess.ServiceController" Version="8.0.0" />
+  </ItemGroup>
+
+</Project>
