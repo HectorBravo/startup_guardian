@@ -1,29 +1,39 @@
-using HectorBravo.StartupGuardian.Forms;
-using HectorBravo.StartupGuardian.Helpers;
+﻿using HectorBravo.StartupGuardian.Helpers;
 using HectorBravo.StartupGuardian.Models;
 using HectorBravo.StartupGuardian.Monitors;
 using HectorBravo.StartupGuardian.Providers;
+using HectorBravo.StartupGuardian.State;
 
 namespace HectorBravo.StartupGuardian.Forms;
 
 public sealed partial class MainForm : Form
 {
-    private readonly ListView _lv = new();
-    private readonly StatusStrip _status = new();
+    private readonly TabControl _tabs = new();
     private readonly ToolStrip _toolbar = new();
+    private readonly TextBox _search = new();
+    private readonly StatusStrip _status = new();
     private readonly NotifyIcon _tray = new();
     private readonly ContextMenuStrip _trayMenu = new();
     private readonly RealtimeMonitor _monitor;
     private readonly List<IStartupProvider> _providers;
     private readonly UpdateService _updateSvc = new();
-    private List<StartupItem> _items = new();
+    private readonly AppState _state;
+    private readonly Dictionary<string, TabView> _views = new();
+    private readonly AlertQueue _alerts;
+    private readonly HashSet<string> _loadedAsync = new();
+
+    private readonly TabView _appsView = new("apps", "Startup Apps");
+    private readonly TabView _servicesView = new("services", "Services");
+    private readonly TabView _tasksView = new("tasks", "Scheduled Tasks");
 
     public MainForm()
     {
         Text = "Startup Guardian";
-        Size = new Size(1100, 650);
+        Size = new Size(1180, 700);
         StartPosition = FormStartPosition.CenterScreen;
-        MinimumSize = new Size(800, 400);
+        MinimumSize = new Size(820, 420);
+
+        _state = AppState.Load();
 
         _providers = new List<IStartupProvider>
         {
@@ -34,77 +44,84 @@ public sealed partial class MainForm : Form
         };
         _monitor = new RealtimeMonitor(_providers);
         _monitor.NewItemDetected += OnNewItemDetected;
+        _alerts = new AlertQueue();
+        _alerts.ItemResolved += OnAlertResolved;
 
         SetupToolbar();
-        SetupListView();
+        SetupTabs();
         SetupStatusBar();
         SetupTrayIcon();
 
-        Controls.Add(_lv);
+        Controls.Add(_tabs);
         Controls.Add(_toolbar);
         Controls.Add(_status);
 
-        Load += (_, _) => { RefreshItems(); _monitor.Start(); CheckForUpdate(); };
-        FormClosing += (_, e) =>
+        Load += (_, _) =>
         {
-            if (e.CloseReason == CloseReason.UserClosing)
-            {
-                e.Cancel = true;
-                Hide();
-            }
-            else { _monitor.Dispose(); _tray.Dispose(); }
+            _tabs.SelectedIndexChanged += (_, _) => OnTabChanged();
+            RefreshItems();
+            _monitor.Start();
+            CheckForUpdate();
         };
+        FormClosing += OnFormClosing;
 
-        // Keyboard shortcut: F5 to refresh
         KeyPreview = true;
         KeyDown += (_, e) => { if (e.KeyCode == Keys.F5) RefreshItems(); };
     }
+
+    private TabView ActiveView => _tabs.SelectedTab?.Tag as TabView ?? _appsView;
 
     private void SetupToolbar()
     {
         _toolbar.GripStyle = ToolStripGripStyle.Hidden;
         _toolbar.ImageScalingSize = new Size(16, 16);
+        var btnAdd = new ToolStripButton("âž• Add") { Name = "btnAdd" };
+        var btnEdit = new ToolStripButton("âœï¸ Edit") { Name = "btnEdit" };
+        var btnRemove = new ToolStripButton("âž– Remove") { Name = "btnRemove" };
+        var btnEnable = new ToolStripButton("âœ… Enable") { Name = "btnEnable" };
+        var btnDisable = new ToolStripButton("â›” Disable") { Name = "btnDisable" };
+        var btnRefresh = new ToolStripButton("ðŸ”„ Refresh") { Name = "btnRefresh" };
+        var btnCols = new ToolStripButton("ðŸ”§ Columns") { Name = "btnColumns" };
+        var btnSettings = new ToolStripButton("âš™ï¸ Settings") { Name = "btnSettings" };
+        var searchLbl = new ToolStripLabel("Filter");
+        var searchBox = new ToolStripControlHost(_search) { AutoSize = false, Width = 280, Name = "search" };
+        _search.PlaceholderText = "Search name, command, publisher, pathâ€¦";
+        _search.TextChanged += (_, _) => ActiveView.ApplyFilter(_search.Text);
+
         _toolbar.Items.AddRange(new ToolStripItem[]
         {
-            new ToolStripButton("➕ Add") { Name = "btnAdd" },
-            new ToolStripButton("➖ Remove") { Name = "btnRemove" },
-            new ToolStripSeparator(),
-            new ToolStripButton("✅ Enable") { Name = "btnEnable" },
-            new ToolStripButton("⛔ Disable") { Name = "btnDisable" },
-            new ToolStripSeparator(),
-            new ToolStripButton("🔄 Refresh (F5)") { Name = "btnRefresh" },
-            new ToolStripSeparator(),
-            new ToolStripStatusLabel(""),
-            new ToolStripStatusLabel("🟢 Live Monitor") { Name = "lblMonitor", ForeColor = Color.Green },
+            btnAdd, btnEdit, btnRemove, new ToolStripSeparator(),
+            btnEnable, btnDisable, new ToolStripSeparator(),
+            btnRefresh, btnCols, btnSettings, new ToolStripSeparator(),
+            searchLbl, searchBox,
         });
 
-        ((ToolStripButton)_toolbar.Items["btnAdd"]!).Click += (_, _) => ShowAddDialog();
-        ((ToolStripButton)_toolbar.Items["btnRemove"]!).Click += (_, _) => DeleteSelected();
-        ((ToolStripButton)_toolbar.Items["btnEnable"]!).Click += (_, _) => ToggleSelected(enable: true);
-        ((ToolStripButton)_toolbar.Items["btnDisable"]!).Click += (_, _) => ToggleSelected(enable: false);
-        ((ToolStripButton)_toolbar.Items["btnRefresh"]!).Click += (_, _) => RefreshItems();
+        btnAdd.Click += (_, _) => ShowAddDialog();
+        btnEdit.Click += (_, _) => EditSelected();
+        btnRemove.Click += (_, _) => DeleteSelected();
+        btnEnable.Click += (_, _) => ToggleSelected(true);
+        btnDisable.Click += (_, _) => ToggleSelected(false);
+        btnRefresh.Click += (_, _) => RefreshItems();
+        btnCols.Click += (_, _) => ShowColumnMenu();
+        btnSettings.Click += (_, _) => ShowSettings();
     }
 
-    private void SetupListView()
+    private void SetupTabs()
     {
-        _lv.Dock = DockStyle.Fill;
-        _lv.View = View.Details;
-        _lv.FullRowSelect = true;
-        _lv.MultiSelect = false;
-        _lv.HideSelection = false;
-        _lv.Columns.Add("Status", 80);
-        _lv.Columns.Add("Title", 200);
-        _lv.Columns.Add("Command", 450);
-        _lv.Columns.Add("Location", 170);
-        _lv.Columns.Add("Signature", 80);
+        _tabs.Dock = DockStyle.Fill;
+        _tabs.Font = new Font("Segoe UI", 9f);
 
-        _lv.ContextMenuStrip = new ContextMenuStrip();
-        _lv.ContextMenuStrip.Items.Add("Enable", null, (_, _) => ToggleSelected(true));
-        _lv.ContextMenuStrip.Items.Add("Disable", null, (_, _) => ToggleSelected(false));
-        _lv.ContextMenuStrip.Items.Add("-");
-        _lv.ContextMenuStrip.Items.Add("Delete", null, (_, _) => DeleteSelected());
-        _lv.ContextMenuStrip.Items.Add("-");
-        _lv.ContextMenuStrip.Items.Add("Open file location", null, (_, _) => OpenFileLocation());
+        InitView(_appsView, AppsDefaults());
+        InitView(_servicesView, ServicesDefaults());
+        InitView(_tasksView, TasksDefaults());
+
+        _tabs.TabPages.Add(_appsView.Page);
+        _tabs.TabPages.Add(_servicesView.Page);
+        _tabs.TabPages.Add(_tasksView.Page);
+
+        _views["apps"] = _appsView;
+        _views["services"] = _servicesView;
+        _views["tasks"] = _tasksView;
     }
 
     private void SetupStatusBar()
@@ -117,9 +134,40 @@ public sealed partial class MainForm : Form
         _tray.Icon = SystemIcons.Shield;
         _tray.Text = "Startup Guardian";
         _tray.Visible = true;
-        _trayMenu.Items.Add("Show", null, (_, _) => { Show(); WindowState = FormWindowState.Normal; });
-        _trayMenu.Items.Add("Exit", null, (_, _) => { _monitor.Dispose(); _tray.Visible = false; Application.Exit(); });
+        _trayMenu.Items.Add("Show", null, (_, _) => RestoreFromTray());
+        _trayMenu.Items.Add("Exit", null, (_, _) => DoExit());
         _tray.ContextMenuStrip = _trayMenu;
-        _tray.DoubleClick += (_, _) => { Show(); WindowState = FormWindowState.Normal; };
+        _tray.DoubleClick += (_, _) => RestoreFromTray();
+    }
+
+    private void RestoreFromTray()
+    {
+        Show();
+        ShowInTaskbar = true;
+        WindowState = FormWindowState.Normal;
+        Activate();
+    }
+
+    private void DoExit()
+    {
+        _monitor.Dispose();
+        _tray.Visible = false;
+        Application.Exit();
+    }
+
+    private void OnFormClosing(object? sender, FormClosingEventArgs e)
+    {
+        if (e.CloseReason == CloseReason.UserClosing)
+        {
+            e.Cancel = true;
+            Hide();
+            ShowInTaskbar = false; // hide from taskbar, keep in tray
+        }
+        else
+        {
+            _state.Save();
+            _monitor.Dispose();
+            _tray.Dispose();
+        }
     }
 }

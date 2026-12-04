@@ -26,6 +26,11 @@ public sealed class ScheduledTaskProvider : IStartupProvider
 
             if (proc.ExitCode != 0 || string.IsNullOrEmpty(output)) return results;
 
+            // schtasks /query /xml emits one <?xml?> declaration per task inside a single
+            // <Tasks> wrapper, which is not valid XML. Strip every XML prolog so the
+            // remaining <Tasks>root</Tasks> parses as one document.
+            output = System.Text.RegularExpressions.Regex.Replace(output, "<\\?xml[^>]*\\?>", "");
+
             var doc = new XmlDocument();
             doc.LoadXml(output);
             var nsmgr = new XmlNamespaceManager(doc.NameTable);
@@ -69,15 +74,22 @@ public sealed class ScheduledTaskProvider : IStartupProvider
                     var stateNode = taskNode.SelectSingleNode("t:Settings/t:Enabled", nsmgr);
                     bool enabled = stateNode == null || stateNode.InnerText.Equals("true", StringComparison.OrdinalIgnoreCase);
 
+                    // Execution history (present when the task persists history).
+                    var lastRun = taskNode.SelectSingleNode("t:Settings/t:ExecutionHistory/t:LastRunTime", nsmgr)?.InnerText ?? "";
+                    var lastRes = taskNode.SelectSingleNode("t:Settings/t:ExecutionHistory/t:LastTaskResult", nsmgr)?.InnerText ?? "";
+
                     results.Add(new StartupItem
                     {
                         Name = Path.GetFileName(taskName),
                         Command = command,
                         Location = LocationKind.ScheduledTask,
                         LocationDisplay = "Scheduled Task",
+                        Category = ItemCategory.Tasks,
                         IsEnabled = enabled,
                         IsTask = true,
                         TaskPath = taskName,
+                        LastTaskRun = lastRun,
+                        LastTaskResult = lastRes,
                     });
                 }
                 catch { }

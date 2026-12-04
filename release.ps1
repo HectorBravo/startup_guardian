@@ -21,7 +21,8 @@ $NotesTmp = Join-Path $env:TEMP "sg-release-notes-$Stamp.md"
 Set-Content -LiteralPath $NotesTmp -Value $Notes -Encoding UTF8
 
 $proj = Join-Path $Root 'src\StartupGuardian'
-$pubDir = Join-Path $Root 'bin\publish'
+# Publish under the repo's bin folder (same layout as nvidia_app/gadgets).
+$pubDir = Join-Path $Root 'bin\StartupGuardian'
 
 # Write releaseinfo.txt (embedded resource = zip name for update identity)
 $zipName = "StartupGuardian-$Stamp.zip"

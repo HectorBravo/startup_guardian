@@ -1,28 +1,10 @@
+using HectorBravo.StartupGuardian.Helpers;
 using HectorBravo.StartupGuardian.Models;
-using HectorBravo.StartupGuardian.Providers;
 
 namespace HectorBravo.StartupGuardian.Forms;
 
 public sealed partial class MainForm
 {
-    private IStartupProvider? GetProvider(StartupItem item)
-    {
-        if (item.IsRegistry) return _providers.OfType<RegistryProvider>().FirstOrDefault();
-        if (item.IsFolder) return _providers.OfType<StartupFolderProvider>().FirstOrDefault();
-        if (item.IsTask) return _providers.OfType<ScheduledTaskProvider>().FirstOrDefault();
-        if (item.IsService) return _providers.OfType<ServiceProvider>().FirstOrDefault();
-        return null;
-    }
-
-    private void OpenFileLocation()
-    {
-        if (_lv.SelectedItems.Count == 0) return;
-        var item = (StartupItem)_lv.SelectedItems[0].Tag!;
-        var path = Helpers.SignatureHelper.ExtractExePath(item.Command);
-        if (!string.IsNullOrEmpty(path) && File.Exists(path))
-            System.Diagnostics.Process.Start("explorer.exe", $"/select,\"{path}\"");
-    }
-
     private void OnNewItemDetected(StartupItem item)
     {
         if (InvokeRequired) { BeginInvoke(() => ShowAlert(item)); return; }
@@ -31,18 +13,38 @@ public sealed partial class MainForm
 
     private void ShowAlert(StartupItem item)
     {
-        using var alert = new AlertForm(item);
-        var result = alert.ShowDialog(this);
-        switch (result)
+        // Refresh enrichment (publisher/hash/icon) for the alert card.
+        try { PublisherHelper.Enrich(item); } catch { }
+        if (item.Category == ItemCategory.Apps) _appsView.SetItems(BuildLiveApps());
+        _alerts.Enqueue(this, item);
+    }
+
+    /// <summary>Re-scan apps for the live list after a new item (keeps the visible tab fresh).</summary>
+    private List<StartupItem> BuildLiveApps()
+    {
+        var apps = ScanCategory(ItemCategory.Apps);
+        ApplyLastChanges(apps);
+        return apps;
+    }
+
+    private void OnAlertResolved(object? sender, AlertDecision e)
+    {
+        switch (e.Action)
         {
-            case DialogResult.Yes: _monitor.UpdateBaseline(); RefreshItems(); break;
-            case DialogResult.No:
-                try { GetProvider(item)?.Disable(item); } catch { }
-                _monitor.UpdateBaseline(); RefreshItems(); break;
-            case DialogResult.Abort:
-                try { GetProvider(item)?.Delete(item); } catch { }
-                _monitor.UpdateBaseline(); RefreshItems(); break;
+            case AlertAction.Allow:
+                _monitor.UpdateBaseline();
+                break;
+            case AlertAction.Disable:
+                try { GetProvider(e.Item)?.Disable(e.Item); } catch { }
+                _monitor.UpdateBaseline();
+                break;
+            case AlertAction.Delete:
+                try { GetProvider(e.Item)?.Delete(e.Item); } catch { }
+                _state.Baseline.Remove(e.Item.Key);
+                _monitor.UpdateBaseline();
+                break;
         }
+        RefreshItems();
     }
 
     private async void CheckForUpdate()
@@ -52,7 +54,7 @@ public sealed partial class MainForm
             var info = await _updateSvc.CheckAsync();
             if (info != null)
             {
-                var r = MessageBox.Show($"New version available: {info.Tag}\n\nUpdate now?",
+                var r = MessageBox.Show(this, $"New version available: {info.Tag}\n\nUpdate now?",
                     "Startup Guardian Update", MessageBoxButtons.YesNo, MessageBoxIcon.Information);
                 if (r == DialogResult.Yes)
                     await _updateSvc.DownloadAndApplyAsync(info);
