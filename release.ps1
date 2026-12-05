@@ -34,17 +34,18 @@ foreach ($f in @("$buildOut\StartupGuardian.dll", "$buildOut\StartupGuardian.exe
 # --- 2) Copy the runnable set into repo bin\. ---
 Write-Host "Copying runnable set to $repoBin" -ForegroundColor Cyan
 if (-not (Test-Path $repoBin)) { New-Item -ItemType Directory -Path $repoBin | Out-Null }
-$needed = @(
-    'StartupGuardian.exe',
-    'StartupGuardian.dll',
-    'StartupGuardian.runtimeconfig.json',
-    'StartupGuardian.deps.json',
-    'System.ServiceProcess.ServiceController.dll'
-)
-foreach ($n in $needed) {
-    $src = Join-Path $buildOut $n
-    if (Test-Path $src) { Copy-Item $src -Destination (Join-Path $repoBin $n) -Force }
-    else { Write-Warning "expected file missing in build output: $n" }
+# Clear stale runtime artifacts first so a removed dependency (e.g. the former
+# System.ServiceProcess.ServiceController) doesn't linger and bloat the release.
+Get-ChildItem $repoBin -File |
+    Where-Object { $_.Extension -in @('.exe', '.dll', '.json') } |
+    Remove-Item -Force
+# Copy EVERY runtime artifact (exe + dll + json). A fixed file list is unsafe:
+# NuGet dependencies pull in transitive assemblies that must sit next to the
+# app or loading fails.
+$runtimeFiles = Get-ChildItem $buildOut -File |
+    Where-Object { $_.Extension -in @('.exe', '.dll', '.json') }
+foreach ($f in $runtimeFiles) {
+    Copy-Item $f.FullName -Destination (Join-Path $repoBin $f.Name) -Force
 }
 Write-Host "[ok] repo bin now contains $(@((Get-ChildItem $repoBin).Name) -join ', ')" -ForegroundColor Green
 

@@ -1,69 +1,84 @@
 using HectorBravo.StartupGuardian.Models;
 using Microsoft.Win32;
-using System.ServiceProcess;
 
 namespace HectorBravo.StartupGuardian.Providers;
 
-/// <summary>Handles Windows services set to Auto start (startup persistence vector).</summary>
+/// <summary>
+/// Handles Windows services (startup persistence vector). Enumerated straight from
+/// HKLM\SYSTEM\CurrentControlSet\Services — no System.ServiceProcess dependency,
+/// which proved unreliable to resolve from published folders.
+/// </summary>
 public sealed class ServiceProvider : IStartupProvider
 {
+    private const string ServicesKey = @"SYSTEM\CurrentControlSet\Services";
+
     public IEnumerable<StartupItem> Scan()
     {
         var results = new List<StartupItem>();
-        try
+        RegistryKey? root = null;
+        try { root = Registry.LocalMachine.OpenSubKey(ServicesKey, writable: false); }
+        catch { return results; }
+        if (root == null) return results;
+
+        string[] names;
+        try { names = root.GetSubKeyNames(); }
+        catch { names = Array.Empty<string>(); }
+
+        foreach (var name in names)
         {
-            foreach (var svc in ServiceController.GetServices())
+            RegistryKey? key = null;
+            try
             {
-                var (imagePath, description) = GetServiceDetails(svc.ServiceName);
-                var mode = StartModeDisplay(svc.StartType);
-                // A service is treated as "enabled" when it is configured to start
-                // automatically (Automatic / Automatic (Delayed) / Boot / System).
-                bool enabled = svc.StartType is ServiceStartMode.Automatic or ServiceStartMode.Boot
-                    or ServiceStartMode.System;
+                key = root.OpenSubKey(name, writable: false);
+                if (key == null) continue;
+
+                // Start: 0=boot, 1=system, 2=automatic, 3=manual, 4=disabled.
+                int start = key.GetValue("Start") is int s ? s : 3;
+                bool delayed = key.GetValue("DelayedAutoStart") is int d && d != 0;
+                string mode = start switch
+                {
+                    0 => "Boot Start",
+                    1 => "System Start",
+                    2 => delayed ? "Automatic Delayed Start" : "Automatic",
+                    4 => "Disabled",
+                    _ => "Manual",
+                };
+
+                var imagePath = key.GetValue("ImagePath") as string ?? "";
+                var description = (key.GetValue("Description") as string) ?? "";
+                var displayName = (key.GetValue("DisplayName") as string) ?? name;
+                if (string.IsNullOrEmpty(displayName)) displayName = name;
+
+                // Expand %SystemRoot%, %ProgramFiles% etc. BEFORE any downstream
+                // signature check, hash computation or File-Exists check.
+                if (!string.IsNullOrEmpty(imagePath))
+                {
+                    try { imagePath = Environment.ExpandEnvironmentVariables(imagePath); }
+                    catch { /* keep raw value */ }
+                }
+
+                bool enabled = start is 0 or 1 or 2;
 
                 results.Add(new StartupItem
                 {
-                    Name = svc.DisplayName,
+                    Name = displayName,
                     Command = imagePath,          // image path drives enrichment (publisher/icon/hash)
-                    Description = description ?? "",
+                    Description = description,
+                    StartMode = mode,
                     Location = LocationKind.Service,
                     LocationDisplay = $"Service ({mode})",
                     Category = ItemCategory.Services,
                     IsEnabled = enabled,
                     IsService = true,
-                    ServiceName = svc.ServiceName,
+                    ServiceName = name,
                     OriginalServiceStartType = mode,
                 });
             }
+            catch { /* skip this service; keep scanning the rest */ }
+            finally { key?.Dispose(); }
         }
-        catch { }
+        try { root.Dispose(); } catch { }
         return results;
-    }
-
-    private static string StartModeDisplay(ServiceStartMode m) => m switch
-    {
-        ServiceStartMode.Automatic => "Auto",
-        ServiceStartMode.Manual => "Manual",
-        ServiceStartMode.Disabled => "Disabled",
-        ServiceStartMode.Boot => "Boot",
-        ServiceStartMode.System => "System",
-        _ => "Unknown",
-    };
-
-    /// <summary>Read the service's ImagePath + Description from its registry key.</summary>
-    private static (string ImagePath, string? Description) GetServiceDetails(string serviceName)
-    {
-        RegistryKey? key = null;
-        try
-        {
-            key = Registry.LocalMachine.OpenSubKey($@"SYSTEM\CurrentControlSet\Services\{serviceName}", writable: false);
-            if (key == null) return ($"[Service: {serviceName}]", null);
-            var imagePath = key.GetValue("ImagePath") as string ?? $"[Service: {serviceName}]";
-            var description = key.GetValue("Description") as string;
-            return (imagePath, description);
-        }
-        catch { return ($"[Service: {serviceName}]", null); }
-        finally { key?.Dispose(); }
     }
 
     public void Disable(StartupItem item)

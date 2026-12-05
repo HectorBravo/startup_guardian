@@ -14,6 +14,7 @@ public sealed partial class MainForm : Form
     private readonly StatusStrip _status = new();
     private readonly NotifyIcon _tray = new();
     private readonly ContextMenuStrip _trayMenu = new();
+    private readonly ToolTip _legendTip = new() { InitialDelay = 300 };
     private readonly RealtimeMonitor _monitor;
     private readonly List<IStartupProvider> _providers;
     private readonly UpdateService _updateSvc = new();
@@ -104,10 +105,33 @@ public sealed partial class MainForm : Form
         var btnRemove = new ToolStripButton("Remove") { Name = "btnRemove" };
         var btnEnable = new ToolStripButton("Enable") { Name = "btnEnable" };
         var btnDisable = new ToolStripButton("Disable") { Name = "btnDisable" };
-        var btnCols = new ToolStripButton("Columns") { Name = "btnColumns" };
         var btnSettings = new ToolStripButton("Settings") { Name = "btnSettings" };
+        // Autoruns-style task filters (task f): persisted in AppState, applied on populate.
+        var taskFilterBtn = new ToolStripDropDownButton("Task Filter")
+        {
+            Name = "btnTaskFilter",
+            ToolTipText = "Hide Microsoft/Windows entries from the Scheduled Tasks tab.",
+        };
+        var miHideWindows = new ToolStripMenuItem("Hide Windows entries")
+        {
+            CheckOnClick = true,
+            Checked = _state.TaskFilterWindows,
+            ToolTipText = "Hide tasks under \\Microsoft\\Windows\\.",
+        };
+        var miHideMicrosoft = new ToolStripMenuItem("Hide Microsoft entries")
+        {
+            CheckOnClick = true,
+            Checked = _state.TaskFilterMicrosoft,
+            ToolTipText = "Hide all tasks under \\Microsoft\\.",
+        };
+        taskFilterBtn.DropDownItems.Add(miHideWindows);
+        taskFilterBtn.DropDownItems.Add(miHideMicrosoft);
+        miHideWindows.Click += (_, _) => { _state.TaskFilterWindows = miHideWindows.Checked; _state.Save(); ApplyTaskFilterReload(); };
+        miHideMicrosoft.Click += (_, _) => { _state.TaskFilterMicrosoft = miHideMicrosoft.Checked; _state.Save(); ApplyTaskFilterReload(); };
+
         var searchLbl = new ToolStripLabel("Filter");
         var searchBox = new ToolStripControlHost(_search) { AutoSize = false, Width = 300, Name = "search" };
+        var legendHost = new ToolStripControlHost(BuildLegendPanel()) { Alignment = ToolStripItemAlignment.Right, AutoSize = true, Name = "legend" };
         _search.PlaceholderText = "Search name, command, publisher, path...";
         _search.TextChanged += (_, _) => ActiveView.ApplyFilter(_search.Text);
 
@@ -115,8 +139,8 @@ public sealed partial class MainForm : Form
         {
             btnAdd, btnEdit, btnRemove, new ToolStripSeparator(),
             btnEnable, btnDisable, new ToolStripSeparator(),
-            _btnRecalc, btnCols, btnSettings, new ToolStripSeparator(),
-            _checkUpdateBtn, _updateLabel, searchLbl, searchBox,
+            _btnRecalc, btnSettings, new ToolStripSeparator(),
+            _checkUpdateBtn, _updateLabel, legendHost, taskFilterBtn, searchLbl, searchBox,
         });
 
         btnAdd.Click += (_, _) => ShowAddDialog();
@@ -125,10 +149,54 @@ public sealed partial class MainForm : Form
         btnEnable.Click += (_, _) => ToggleSelected(true);
         btnDisable.Click += (_, _) => ToggleSelected(false);
         _btnRecalc.Click += (_, _) => { _monitor.UpdateBaseline(); RecalculateHashes(); };
-        btnCols.Click += (_, _) => ShowColumnMenu();
         btnSettings.Click += (_, _) => ShowSettings();
         _checkUpdateBtn.Click += (_, _) => ForceUpdateCheck();
         _updateLabel.Click += (_, _) => PromptInstallUpdate();
+    }
+
+    // ---- Color legend (task m): Autoruns row-color key, right-aligned in the toolbar ----
+
+    /// <summary>Builds the legend strip: 12x12 colored squares + labels matching TabView's
+    /// row colors (TabView.Lg* are the exact RowColor() values).</summary>
+    private Panel BuildLegendPanel()
+    {
+        var p = new FlowLayoutPanel
+        {
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            FlowDirection = FlowDirection.LeftToRight,
+            WrapContents = false,
+            Margin = new Padding(6, 0, 6, 0),
+        };
+        AddLegendSwatch(p, TabView.LgMicrosoft, "Microsoft (verified)", "Publisher signature verified as Microsoft.");
+        AddLegendSwatch(p, TabView.LgVerified, "Verified", "Valid digital signature from a verified third-party publisher.");
+        AddLegendSwatch(p, TabView.LgNotVerified, "Not verified", "Signature present but the publisher could not be verified - review before enabling.");
+        AddLegendSwatch(p, TabView.LgNotFound, "File not found", "The referenced image file no longer exists on disk.");
+        AddLegendSwatch(p, TabView.LgQuotes, "Needs quotes", "Image path contains spaces but is not quoted in the command - edit the entry and wrap the path in quotation marks.");
+        return p;
+    }
+
+    private void AddLegendSwatch(FlowLayoutPanel host, Color color, string text, string tip)
+    {
+        var box = new Panel { Width = 12, Height = 12, BackColor = color, Margin = new Padding(8, 7, 2, 0) };
+        var lbl = new Label
+        {
+            Text = text,
+            AutoSize = true,
+            Margin = new Padding(0, 1, 8, 0),
+            Font = new Font("Segoe UI", 8.25f),
+        };
+        _legendTip.SetToolTip(box, tip);
+        _legendTip.SetToolTip(lbl, tip);
+        host.Controls.Add(box);
+        host.Controls.Add(lbl);
+    }
+
+    /// <summary>Re-apply the Autoruns task filters after the user toggles them (task f).</summary>
+    private void ApplyTaskFilterReload()
+    {
+        if (_loadedAsync.Contains("tasks")) LoadTabAsync(_tasksView);
+        else _tasksView.Populate();
     }
 
     private void SetupTabs()

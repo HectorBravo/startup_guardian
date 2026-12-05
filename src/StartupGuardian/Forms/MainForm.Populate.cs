@@ -18,7 +18,6 @@ public sealed partial class MainForm
         new() { Id = "publisher", Header = "Publisher", Width = 200 },
         new() { Id = "imagepath", Header = "Image Path", Width = 340 },
         new() { Id = "arguments", Header = "Parameters", Width = 160 },
-        new() { Id = "command", Header = "Command", Width = 360, Visible = false },
         new() { Id = "location", Header = "Location", Width = 160 },
         new() { Id = "lastchange", Header = "Last change", Width = 130 },
         new() { Id = "virus", Header = "VirusTotal", Width = 90 },
@@ -30,6 +29,7 @@ public sealed partial class MainForm
         new() { Id = "status", Header = "Status", Width = 60 },
         new() { Id = "description", Header = "Description", Width = 260 },
         new() { Id = "publisher", Header = "Publisher", Width = 200 },
+        new() { Id = "startmode", Header = "Startup", Width = 140, AutoWidth = true },
         new() { Id = "imagepath", Header = "Image Path", Width = 360 },
         new() { Id = "service", Header = "Service Name", Width = 200 },
         new() { Id = "lastchange", Header = "Last change", Width = 130 },
@@ -56,7 +56,11 @@ public sealed partial class MainForm
         var cols = _state.GetColumns(view.Key, defaults);
         view.BuildColumns(cols);
         view.EditRequested += it => EditItem(it);
-        view.Lv.ContextMenuStrip = BuildRowMenu();
+        // Status-checkbox cell click (mailbox contract): apply enable/disable for THAT item.
+        view.StatusToggleRequested += (it, enable) => ToggleItem(it, enable);
+        // Column resize / header drag reorder / show-hide: persist the new layout.
+        view.LayoutChanged += () => _state.Save();
+        view.Lv.ContextMenuStrip = BuildRowMenu(view.Key);
         view.ApplyFilter(_state.GetSearch(view.Key));
     }
 
@@ -93,14 +97,17 @@ public sealed partial class MainForm
         {
             try
             {
+                int n = 0;
                 foreach (var it in p.Scan())
                     if (it.Category == cat)
                     {
                         try { PublisherHelper.Enrich(it); } catch { }
                         list.Add(it);
+                        n++;
                     }
+                Dbg($"scan {p.GetType().Name} cat={cat} matched={n} total={list.Count}");
             }
-            catch { }
+            catch (Exception ex) { Dbg($"scan {p.GetType().Name} THREW: {ex.Message}"); }
         }
         return list;
     }
@@ -115,15 +122,45 @@ public sealed partial class MainForm
         };
         Task.Run(() =>
         {
-            var items = ScanCategory(cat);
-            ApplyLastChanges(items);
-            ApplyVtCache(items);
-            view.Page.BeginInvoke(() =>
+            try
             {
-                view.SetItems(items);
-                UpdateStatus();
-            });
+                var items = ScanCategory(cat);
+                Dbg($"[{view.Key}] scan returned {items.Count}");
+                ApplyLastChanges(items);
+                ApplyVtCache(items);
+                if (cat == ItemCategory.Tasks) items = ApplyTaskFilters(items);
+                Dbg($"[{view.Key}] post-filter {items.Count}");
+                view.Page.BeginInvoke(() =>
+                {
+                    view.SetItems(items);
+                    UpdateStatus();
+                });
+            }
+            catch (Exception ex)
+            {
+                Dbg($"[{view.Key}] FAULT: {ex}");
+            }
         });
+    }
+
+    private static void Dbg(string s)
+    {
+        try { System.IO.File.AppendAllText(System.IO.Path.Combine(System.IO.Path.GetTempPath(), "sg_dbg.log"), $"[{DateTime.Now:HH:mm:ss}] {s}{Environment.NewLine}"); } catch { }
+    }
+
+    /// <summary>Autoruns-style task filters (task f): drop tasks whose TaskPath starts
+    /// with \Microsoft\Windows\ ("Hide Windows entries") or \Microsoft\ ("Hide Microsoft
+    /// entries"). Both filters can be active; no-op when both are off.</summary>
+    private List<StartupItem> ApplyTaskFilters(List<StartupItem> items)
+    {
+        if (!_state.TaskFilterWindows && !_state.TaskFilterMicrosoft) return items;
+        return items.Where(it =>
+        {
+            var p = it.TaskPath ?? "";
+            if (_state.TaskFilterWindows && p.StartsWith(@"\Microsoft\Windows\", StringComparison.OrdinalIgnoreCase)) return false;
+            if (_state.TaskFilterMicrosoft && p.StartsWith(@"\Microsoft\", StringComparison.OrdinalIgnoreCase)) return false;
+            return true;
+        }).ToList();
     }
 
     /// <summary>Detect changed/new items vs the persisted baseline; stamp LastChange.</summary>
@@ -220,23 +257,5 @@ public sealed partial class MainForm
         int a = _appsView.Items.Count, s = _servicesView.Items.Count, t = _tasksView.Items.Count;
         var vt = string.IsNullOrEmpty(_state.VtApiKey) ? "VT: off" : "VT: on";
         lbl.Text = $"Apps: {a} | Services: {s} | Tasks: {t} | {vt} | {DateTime.Now:HH:mm:ss}";
-    }
-
-    private void ShowColumnMenu()
-    {
-        var menu = new ContextMenuStrip();
-        foreach (var c in ActiveView.Columns)
-        {
-            var item = new ToolStripMenuItem(c.Header) { Checked = c.Visible, CheckOnClick = true, Tag = c };
-            item.Click += (_, __) =>
-            {
-                c.Visible = item.Checked;
-                _state.Save();
-                ActiveView.BuildColumns(ActiveView.Columns);
-                ActiveView.Populate();
-            };
-            menu.Items.Add(item);
-        }
-        menu.Show(_toolbar, _toolbar.Width - 160, _toolbar.Bottom);
     }
 }

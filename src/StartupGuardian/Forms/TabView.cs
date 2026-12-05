@@ -20,9 +20,27 @@ public sealed class TabView
     private List<ColumnDef> _cols = new();
     private string _filter = "";
     private int _vtColIndex = -1;
+    private int _statusColIndex = -1;
+    private int _titleColIndex = -1;
+    private readonly ToolTip _hoverTip = new() { InitialDelay = 350, ReshowDelay = 80, AutoPopDelay = 6000 };
+    private readonly GuardianListView _list;
 
     /// <summary>Raised on double-click of a row (Edit).</summary>
     public event Action<StartupItem>? EditRequested;
+
+    /// <summary>User clicked the status checkbox cell: (item, newEnabledState).
+    /// MainForm applies the change (registry '!' prefix / service / task) and refreshes.</summary>
+    public event Action<StartupItem, bool>? StatusToggleRequested;
+
+    /// <summary>Column widths / order / visibility changed by the user — persist state.</summary>
+    public event Action? LayoutChanged;
+
+    // Legend swatch colors — identical to RowColor() values (MainForm's legend uses these).
+    public static readonly Color LgMicrosoft = Color.FromArgb(220, 233, 255);
+    public static readonly Color LgVerified = Color.FromArgb(223, 245, 223);
+    public static readonly Color LgNotVerified = Color.FromArgb(255, 220, 220);
+    public static readonly Color LgNotFound = Color.FromArgb(255, 244, 204);
+    public static readonly Color LgQuotes = Color.FromArgb(255, 224, 178);
 
     public IReadOnlyList<StartupItem> Items => _items;
     public List<ColumnDef> Columns => _cols;
@@ -32,24 +50,26 @@ public sealed class TabView
         Key = key;
         Page = new TabPage(title);
         _images = new ImageList { ImageSize = new Size(16, 16), ColorDepth = ColorDepth.Depth32Bit };
-        Lv = new ListView
+        _list = new GuardianListView
         {
             Dock = DockStyle.Fill,
             View = View.Details,
             FullRowSelect = true,
             MultiSelect = false,
             HideSelection = false,
-            SmallImageList = _images,
             OwnerDraw = true,
-            ShowItemToolTips = true,
+            AllowColumnReorder = true, // header drag-and-drop reorder (task h)
         };
+        Lv = _list;
         _icons = new IconHelper(_images);
-        Lv.DoubleClick += (_, _) => { var it = SelectedItem; if (it != null) EditRequested?.Invoke(it); };
-        Lv.DrawColumnHeader += (_, e) => { e.DrawDefault = true; };
-        Lv.DrawItem += (_, e) => { e.DrawDefault = true; };
-        Lv.DrawSubItem += OnDrawSubItem;
-        Lv.MouseMove += OnMouseMove;
-        Lv.MouseDown += OnMouseDown;
+        _list.HeaderRightClicked += ShowColumnMenu;
+        _list.DoubleClick += (_, _) => { var it = SelectedItem; if (it != null) EditRequested?.Invoke(it); };
+        _list.DrawColumnHeader += (_, e) => { e.DrawDefault = true; };
+        _list.DrawItem += (_, e) => { e.DrawDefault = true; };
+        _list.DrawSubItem += OnDrawSubItem;
+        _list.MouseMove += OnMouseMove;
+        _list.MouseDown += OnMouseDown;
+        _list.MouseUp += (_, e) => { if (e.Button == MouseButtons.Left) SyncLayout(); };
         Page.Controls.Add(Lv);
     }
 
@@ -59,11 +79,15 @@ public sealed class TabView
         _cols = cols;
         Lv.Columns.Clear();
         _vtColIndex = -1;
+        _statusColIndex = -1;
+        _titleColIndex = -1;
         int idx = 0;
         foreach (var c in cols.Where(c => c.Visible))
         {
             Lv.Columns.Add(c.Header, c.Width);
             if (c.Id == "virus") _vtColIndex = idx;
+            if (c.Id == "status") _statusColIndex = idx;
+            if (c.Id == "title") _titleColIndex = idx;
             idx++;
         }
     }
@@ -105,35 +129,44 @@ public sealed class TabView
         {
             if (!Matches(it)) continue;
 
-            // The FIRST visible column hosts the item's main text — and therefore the
-            // icon (ListView always draws SmallImageList in column 0). By default that
-            // column is "Title", so the icon precedes the name with no extra column.
+            // Icons are owner-drawn inside the Title cell (DrawTitleCell), so the
+            // ListView's built-in column-0 image is NOT used — the icon follows the
+            // Title column wherever the user places it (task d).
             var lvi = new ListViewItem(Cell(it, visible[0].Id))
             {
-                ImageIndex = _icons.GetIndex(it.IconPath),
                 BackColor = RowColor(it),
                 Tag = it,
             };
-            if (it.NeedsQuotes)
-                lvi.ToolTipText = "The image path contains spaces but is NOT quoted in the command. Edit the entry and wrap the path in quotation marks.";
             for (int i = 1; i < visible.Count; i++)
                 lvi.SubItems.Add(Cell(it, visible[i].Id));
             Lv.Items.Add(lvi);
         }
         Lv.EndUpdate();
-        ApplyAutoWidth(visible);
+        ApplyWidthPolicy(visible);
     }
 
-    /// <summary>Size columns to their widest cell (capped), when AutoWidth is on.</summary>
-    private void ApplyAutoWidth(List<ColumnDef> visible)
+    /// <summary>
+    /// First run (WidthSet=false): auto-fit the column to its widest cell (capped),
+    /// then store the measured width. Later runs: apply the stored width verbatim so
+    /// user resizes survive restarts (task g).
+    /// </summary>
+    private void ApplyWidthPolicy(List<ColumnDef> visible)
     {
         for (int i = 0; i < Lv.Columns.Count && i < visible.Count; i++)
         {
-            if (!visible[i].AutoWidth) continue;
+            var def = visible[i];
             var col = Lv.Columns[i];
+            if (def.WidthSet)
+            {
+                col.Width = def.Width;
+                continue;
+            }
             col.AutoResize(ColumnHeaderAutoResizeStyle.ColumnContent);
-            int minHeader = visible[i].Header.Length * 7 + 24; // keep the header caption visible
+            int minHeader = def.Header.Length * 7 + 24; // keep the header caption visible
             col.Width = Math.Min(620, Math.Max(col.Width, minHeader));
+            if (def.Id == "title") col.Width += 22; // room for the owner-drawn icon
+            def.Width = col.Width;
+            def.WidthSet = true;
         }
     }
 
@@ -180,6 +213,8 @@ public sealed class TabView
 
     private void OnDrawSubItem(object? sender, DrawListViewSubItemEventArgs e)
     {
+        if (e.ColumnIndex == _statusColIndex) { DrawStatusCell(e); return; }
+        if (e.ColumnIndex == _titleColIndex) { DrawTitleCell(e); return; }
         if (e.ColumnIndex != _vtColIndex)
         {
             e.DrawDefault = true;
@@ -224,14 +259,45 @@ public sealed class TabView
     }
 
     private void OnMouseMove(object? sender, MouseEventArgs e)
-        => Lv.Cursor = IsOverVtLink(e.Location) ? Cursors.Hand : Cursors.Default;
+    {
+        if (IsOverVtLink(e.Location))
+        {
+            Lv.Cursor = Cursors.Hand;
+            _hoverTip.SetToolTip(Lv, "Opens VirusTotal in your external browser to verify this file hash");
+            return;
+        }
+        Lv.Cursor = Cursors.Default;
+        var it = Lv.HitTest(e.Location).Item?.Tag as StartupItem;
+        if (it != null && it.NeedsQuotes)
+            _hoverTip.SetToolTip(Lv, "The image path contains spaces but is NOT quoted in the command. Edit the entry and wrap the path in quotation marks.");
+        else
+            _hoverTip.SetToolTip(Lv, null);
+    }
 
     private void OnMouseDown(object? sender, MouseEventArgs e)
     {
         if (e.Button != MouseButtons.Left) return;
+        if (IsOverStatusCell(e.Location, out var sItem))
+        {
+            StatusToggleRequested?.Invoke(sItem, !sItem.IsEnabled);
+            return;
+        }
         if (!IsOverVtLink(e.Location, out var item) || item == null) return;
-        var url = $"https://www.virustotal.com/gui/file/{item.FileHash}";
+        var url = !string.IsNullOrEmpty(item.VtReportUrl)
+            ? item.VtReportUrl
+            : $"https://www.virustotal.com/gui/file/{item.FileHash}";
         try { Process.Start(new ProcessStartInfo(url) { UseShellExecute = true }); } catch { }
+    }
+
+    private bool IsOverStatusCell(Point p, out StartupItem item)
+    {
+        item = null!;
+        if (_statusColIndex < 0) return false;
+        var info = Lv.HitTest(p);
+        if (info.Item == null) return false;
+        if (info.Item.SubItems.IndexOf(info.SubItem) != _statusColIndex) return false;
+        item = info.Item.Tag as StartupItem ?? null!;
+        return item != null;
     }
 
     private bool IsOverVtLink(Point p) => IsOverVtLink(p, out _);
@@ -302,5 +368,173 @@ public sealed class TabView
         }
         g.DrawLine(pen, cx - 1f, head.Top, cx - 2.2f, head.Top - 2f);
         g.DrawLine(pen, cx + 1f, head.Top, cx + 2.2f, head.Top - 2f);
+    }
+
+    // ---- Layout persistence: widths + header drag reorder (tasks g, h) ----
+
+    /// <summary>Copy the ListView's current widths/order back into the persisted defs.</summary>
+    private void SyncLayout()
+    {
+        var visible = _cols.Where(c => c.Visible).ToList();
+        if (Lv.Columns.Count != visible.Count) return;
+        bool changed = false;
+        for (int i = 0; i < Lv.Columns.Count; i++)
+        {
+            var def = visible.FirstOrDefault(d => d.Header == Lv.Columns[i].Text);
+            if (def == null) continue;
+            if (def.Width != Lv.Columns[i].Width)
+            {
+                def.Width = Lv.Columns[i].Width;
+                def.WidthSet = true;
+                changed = true;
+            }
+        }
+        var reordered = new List<ColumnDef>();
+        for (int i = 0; i < Lv.Columns.Count; i++)
+        {
+            var def = visible.FirstOrDefault(d => d.Header == Lv.Columns[i].Text);
+            if (def != null) reordered.Add(def);
+        }
+        if (reordered.Count == visible.Count &&
+            !reordered.Select(d => d.Id).SequenceEqual(visible.Select(d => d.Id)))
+        {
+            var hidden = _cols.Where(c => !c.Visible).ToList();
+            _cols.Clear();          // in-place: same List instance stored in AppState
+            _cols.AddRange(reordered);
+            _cols.AddRange(hidden);
+            changed = true;
+        }
+        if (changed) LayoutChanged?.Invoke();
+    }
+
+    /// <summary>Column show/hide menu, opened by right-clicking the header band.</summary>
+    private void ShowColumnMenu(Point clientPt)
+    {
+        var menu = new ContextMenuStrip();
+        foreach (var def in _cols)
+        {
+            var mi = new ToolStripMenuItem(def.Header) { Checked = def.Visible, CheckOnClick = true };
+            mi.Click += (_, _) =>
+            {
+                def.Visible = mi.Checked;
+                if (_cols.All(c => !c.Visible)) { def.Visible = true; mi.Checked = true; }
+                BuildColumns(_cols);
+                Populate();
+                LayoutChanged?.Invoke();
+            };
+            menu.Items.Add(mi);
+        }
+        menu.Show(Lv, clientPt);
+    }
+
+    // ---- Owner-drawn cells: status checkbox + title icon (tasks c, d) ----
+
+    /// <summary>Status cell: Windows-style rounded checkbox — blue with a white tick when
+    /// enabled, empty gray box when disabled. Clicking it toggles the entry.</summary>
+    private void DrawStatusCell(DrawListViewSubItemEventArgs e)
+    {
+        e.DrawDefault = false;
+        e.DrawBackground();
+        var it = e.Item.Tag as StartupItem;
+        if (it == null) return;
+        var g = e.Graphics;
+        const int side = 16;
+        var r = new Rectangle(e.Bounds.Left + 6, e.Bounds.Top + (e.Bounds.Height - side) / 2, side, side);
+        var sm = g.SmoothingMode;
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        using (var path = RoundedRect(r, 4))
+        {
+            if (it.IsEnabled)
+            {
+                using var fill = new SolidBrush(Color.FromArgb(0, 103, 192)); // Windows accent blue
+                g.FillPath(fill, path);
+                using var pen = new Pen(Color.White, 2f)
+                {
+                    StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round,
+                };
+                g.DrawLines(pen, new[]
+                {
+                    new PointF(r.Left + r.Width * 0.24f, r.Top + r.Height * 0.52f),
+                    new PointF(r.Left + r.Width * 0.42f, r.Top + r.Height * 0.70f),
+                    new PointF(r.Left + r.Width * 0.76f, r.Top + r.Height * 0.30f),
+                });
+            }
+            else
+            {
+                using var fill = new SolidBrush(Color.FromArgb(250, 250, 250));
+                g.FillPath(fill, path);
+                using var pen = new Pen(Color.FromArgb(140, 140, 140), 1.4f);
+                g.DrawPath(pen, path);
+            }
+        }
+        g.SmoothingMode = sm;
+    }
+
+    /// <summary>Title cell: the process icon drawn immediately before the name text.</summary>
+    private void DrawTitleCell(DrawListViewSubItemEventArgs e)
+    {
+        e.DrawDefault = false;
+        e.DrawBackground();
+        var it = e.Item.Tag as StartupItem;
+        if (it == null) { e.DrawDefault = true; return; }
+        var g = e.Graphics;
+        var r = e.Bounds;
+        int iconW = 0;
+        int idx = _icons.GetIndex(it.IconPath);
+        if (idx >= 0 && idx < _images.Images.Count)
+        {
+            var img = _images.Images[idx];
+            g.DrawImage(img, r.Left + 4, r.Top + (r.Height - img.Height) / 2, img.Width, img.Height);
+            iconW = img.Width + 6;
+        }
+        var font = e.Item.UseItemStyleForSubItems ? e.Item.Font : e.SubItem.Font;
+        var fore = e.Item.Selected ? SystemColors.HighlightText : SystemColors.WindowText;
+        TextRenderer.DrawText(g, it.Name, font,
+            new Rectangle(r.Left + iconW, r.Top, Math.Max(1, r.Width - iconW), r.Height),
+            fore, TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
+    }
+
+    private static GraphicsPath RoundedRect(Rectangle r, int radius)
+    {
+        int d = radius * 2;
+        var p = new GraphicsPath();
+        p.AddArc(r.Left, r.Top, d, d, 180, 90);
+        p.AddArc(r.Right - d, r.Top, d, d, 270, 90);
+        p.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
+        p.AddArc(r.Left, r.Bottom - d, d, d, 90, 90);
+        p.CloseFigure();
+        return p;
+    }
+
+    /// <summary>
+    /// ListView subclass that intercepts WM_CONTEXTMENU when the right-click lands on the
+    /// column-header band, so the column menu opens there instead of the row menu.
+    /// </summary>
+    private sealed class GuardianListView : ListView
+    {
+        public event Action<Point>? HeaderRightClicked;
+
+        protected override void WndProc(ref Message m)
+        {
+            const int WM_CONTEXTMENU = 0x007B;
+            if (m.Msg == WM_CONTEXTMENU)
+            {
+                long lp = m.LParam;
+                int x = unchecked((short)(lp & 0xFFFF));
+                int y = unchecked((short)((lp >> 16) & 0xFFFF));
+                if (x != -1 || y != -1)
+                {
+                    var pt = PointToClient(new Point(x, y));
+                    if (pt.Y < HeaderBand())
+                    {
+                        HeaderRightClicked?.Invoke(pt);
+                        return; // swallow — no row menu on the header
+                    }
+                }
+            }
+            base.WndProc(ref m);
+        }
+
+        private int HeaderBand() => Items.Count > 0 ? Items[0].Bounds.Top : (int)(Font.Height * 1.6);
     }
 }

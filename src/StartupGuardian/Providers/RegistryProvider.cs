@@ -47,6 +47,10 @@ public sealed partial class RegistryProvider : IStartupProvider
                 string displayName = isDisabled ? valueName.Substring(DisabledPrefix.Length) : valueName;
                 if (string.IsNullOrEmpty(displayName)) displayName = valueName;
 
+                // Expand %SystemRoot%, %APPDATA% etc. so downstream enrichment
+                // (signature check, hash, File-Exists) sees real paths.
+                try { value = Environment.ExpandEnvironmentVariables(value); } catch { }
+
                 results.Add(new StartupItem
                 {
                     Name = displayName,
@@ -76,11 +80,17 @@ public sealed partial class RegistryProvider : IStartupProvider
 
             var ui = key.GetValue("Userinit") as string;
             if (!string.IsNullOrEmpty(ui))
+            {
+                try { ui = Environment.ExpandEnvironmentVariables(ui); } catch { }
                 results.Add(new StartupItem { Name = "Userinit", Command = ui, Location = LocationKind.RegistryWinlogonUserinit, LocationDisplay = "[REG] Winlogon - Userinit", IsEnabled = true, IsRegistry = true, RegistryPath = @"HKLM\Software\Microsoft\Windows NT\CurrentVersion\Winlogon", ValueName = "Userinit" });
+            }
 
             var shell = key.GetValue("Shell") as string;
             if (!string.IsNullOrEmpty(shell) && !string.Equals(shell.Trim(), "explorer.exe", StringComparison.OrdinalIgnoreCase))
+            {
+                try { shell = Environment.ExpandEnvironmentVariables(shell); } catch { }
                 results.Add(new StartupItem { Name = "Shell", Command = shell, Location = LocationKind.RegistryWinlogonShell, LocationDisplay = "[REG] Winlogon - Shell", IsEnabled = true, IsRegistry = true, RegistryPath = @"HKLM\Software\Microsoft\Windows NT\CurrentVersion\Winlogon", ValueName = "Shell" });
+            }
 
             return results;
         }
@@ -97,6 +107,7 @@ public sealed partial class RegistryProvider : IStartupProvider
             if (key == null) return Enumerable.Empty<StartupItem>();
             var val = key.GetValue("AppInit_DLLs") as string;
             if (string.IsNullOrEmpty(val)) return Enumerable.Empty<StartupItem>();
+            try { val = Environment.ExpandEnvironmentVariables(val); } catch { }
 
             return new[] { new StartupItem { Name = "AppInit_DLLs", Command = val, Location = LocationKind.RegistryAppInitDlls, LocationDisplay = "[REG] AppInit_DLLs", IsEnabled = true, IsRegistry = true, RegistryPath = @"HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Windows", ValueName = "AppInit_DLLs" } };
         }

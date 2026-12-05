@@ -18,6 +18,11 @@ public sealed class AppState
 
     public string VtApiKey { get; set; } = "";
     public bool StartMinimized { get; set; } = true;
+    /// <summary>Autoruns-style task filters (persisted). Windows = \Microsoft\Windows\*, Microsoft = all \Microsoft\*.</summary>
+    public bool TaskFilterWindows { get; set; } = false;
+    public bool TaskFilterMicrosoft { get; set; } = false;
+    /// <summary>Bump when the default column set/order changes; a mismatch resets persisted layouts.</summary>
+    public int? ColumnSchema { get; set; }
     public Dictionary<string, List<ColumnDef>> Columns { get; set; } = new();
     public Dictionary<string, string> Search { get; set; } = new();
     public Dictionary<string, string> LastChange { get; set; } = new(); // itemKey -> ISO8601
@@ -48,7 +53,20 @@ public sealed class AppState
                 {
                     var json = File.ReadAllText(FilePath);
                     var st = JsonSerializer.Deserialize<AppState>(json, Opts);
-                    if (st != null) return st;
+                    if (st != null)
+                    {
+                        // Schema bump (or pre-schema state file) => persisted column
+                        // layouts are stale; reset to the current defaults.
+                        if (st.ColumnSchema != 2) { st.Columns = new(); st.ColumnSchema = 2; }
+                        // Purge VirusTotal cache entries written by the old buggy
+                        // parser ("0/0" can never be a real v3 result anymore).
+                        if (st.Vt != null)
+                        {
+                            var stale = st.Vt.Where(kv => kv.Value.Score == "0/0").Select(kv => kv.Key).ToList();
+                            foreach (var k in stale) st.Vt.Remove(k);
+                        }
+                        return st;
+                    }
                 }
             }
         }
@@ -103,7 +121,7 @@ public sealed class AppState
     }
 
     private static ColumnDef Clone(ColumnDef d) =>
-        new() { Id = d.Id, Header = d.Header, Width = d.Width, Visible = d.Visible, AutoWidth = d.AutoWidth };
+        new() { Id = d.Id, Header = d.Header, Width = d.Width, Visible = d.Visible, AutoWidth = d.AutoWidth, WidthSet = d.WidthSet };
 
     public string GetSearch(string tabKey) => Search.TryGetValue(tabKey, out var s) ? s : "";
     public void SetSearch(string tabKey, string value) => Search[tabKey] = value;

@@ -64,8 +64,25 @@ public sealed class StartupItem
     public bool IsVerified { get; set; }
     /// <summary>Verification classification for row coloring.</summary>
     public PublisherKind Kind { get; set; } = PublisherKind.Unknown;
-    /// <summary>SHA256 of the image (empty if file missing). Drives VT cache + change reset.</summary>
-    public string FileHash { get; set; } = "";
+    private string _fileHash = "";
+    /// <summary>SHA256 of the image (empty if file missing). Drives VT cache + change reset.
+    /// Assigning a hash also refreshes VtReportUrl so the UI can deep-link to the report.</summary>
+    public string FileHash
+    {
+        get => _fileHash;
+        set
+        {
+            _fileHash = value;
+            if (!string.IsNullOrEmpty(value))
+                VtReportUrl = "https://www.virustotal.com/gui/file/" + value;
+        }
+    }
+    /// <summary>Direct VirusTotal report URL for the item's SHA256.
+    /// Set automatically whenever a SHA256 is computed for this item.</summary>
+    public string VtReportUrl { get; set; } = "";
+    /// <summary>Service start mode: 'Automatic', 'Manual', 'Disabled', 'Automatic Delayed Start',
+    /// 'Boot Start' or 'System Start'. Empty for tasks and registry items.</summary>
+    public string StartMode { get; set; } = "";
     /// <summary>True when the referenced image file does not exist.</summary>
     public bool FileNotFound { get; set; }
     /// <summary>True when the image path contains spaces but the command left it unquoted (fix candidate).</summary>

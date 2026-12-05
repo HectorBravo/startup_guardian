@@ -17,8 +17,4 @@
     <EmbeddedResource Include="$(ReleaseInfoFile)" LogicalName="releaseinfo.txt" Condition="Exists('$(ReleaseInfoFile)')" />
   </ItemGroup>
 
-  <ItemGroup>
-    <PackageReference Include="System.ServiceProcess.ServiceController" Version="8.0.0" />
-  </ItemGroup>
-
 </Project>

@@ -48,11 +48,26 @@ public sealed class ScheduledTaskProvider : IStartupProvider
                     // Get action
                     var actions = taskNode.SelectNodes("t:Actions/*", nsmgr);
                     string command = "";
+                    string imagePath = "";
                     if (actions != null && actions.Count > 0)
                     {
                         var exec = actions[0];
                         var prog = exec.SelectSingleNode("t:Command", nsmgr)?.InnerText ?? "";
                         var args = exec.SelectSingleNode("t:Arguments", nsmgr)?.InnerText ?? "";
+
+                        // Strip surrounding quotes from the program path, then expand
+                        // %SystemRoot%, %ProgramFiles% etc. BEFORE enrichment runs any
+                        // signature check, hash computation or File-Exists check.
+                        prog = prog.Trim();
+                        if (prog.StartsWith('"'))
+                        {
+                            int end = prog.IndexOf('"', 1);
+                            prog = end > 0 ? prog[1..end].Trim() : prog.Trim('"').Trim();
+                        }
+                        try { prog = Environment.ExpandEnvironmentVariables(prog); } catch { }
+                        try { args = Environment.ExpandEnvironmentVariables(args); } catch { }
+                        imagePath = prog;
+
                         command = !string.IsNullOrEmpty(args) ? $"\"{prog}\" {args}" : $"\"{prog}\"";
                     }
 
@@ -68,6 +83,10 @@ public sealed class ScheduledTaskProvider : IStartupProvider
                     {
                         Name = Path.GetFileName(taskName),
                         Command = command,
+                        // Always publish the expanded, quote-stripped image path so the
+                        // UI's Jump-to-image / Run menu items enable even before (or
+                        // without) enrichment.
+                        ImagePath = imagePath,
                         Description = taskDesc,
                         Location = LocationKind.ScheduledTask,
                         LocationDisplay = "Scheduled Task",
