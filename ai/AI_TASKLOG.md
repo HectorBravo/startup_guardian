@@ -4,13 +4,57 @@
 
 | Created | Task | Status | Type | Subtasks | Time Spent | Blockers |
 |---------|------|--------|------|----------|------------|----------|
-| _none_ | All active tasks complete | | | | | |
+| 05-12-2026 05:16:48 | [T3: Autoruns polish batch (a-s + update banner)](#task-t3-autoruns-polish-batch) | <span style="background-color:#22863a;color:#fff;padding:2px 8px;border-radius:12px;font-size:12px;">done</span> | <span style="background-color:#9e6a03;color:#fff;padding:2px 8px;border-radius:12px;font-size:12px;">fix</span> | 24/25 | 2h 45m | none |
 
-> ✅ **2 completed task(s)** — [View completed tasks](#completed-tasks)
+> ✅ **3 completed task(s)** — [View completed tasks](#completed-tasks)
 
 ---
 
-## Task T2: Autoruns-style tabs (DONE)
+## Task T3: Autoruns polish batch
+
+- **Status**: <span style="background-color:#22863a;color:#fff;padding:22863a;color:#fff;padding:2px 8px;border-radius:12px;font-size:12px;">done</span>
+- **Type**: <span style="background-color:#9e6a03;color:#fff;padding:2px 8px;border-radius:12px;font-size:12px;">fix</span>
+- **Created**: 05-12-2026 05:16:48
+- **Last Updated**: 05-12-2026 06:58:00
+- **Time Spent**: 2h 45m
+- **Branch**: [`feat/ai-autoruns-style-tabs`](https://github.com/HectorBravo/startup_guardian/tree/feat/ai-autoruns-style-tabs)
+- **Commit(s)**: pending
+- **Blockers**: none
+- **Findings & Notes**:
+  - (b) Mojibake root cause: earlier PowerShell `Set-Content` round-trip read UTF-8 as ANSI. FIX: ASCII-only literals; glyphs via `\uXXXX`.
+  - (c) Shifted columns root cause: `new ListViewItem{}` (empty main text) + all columns added as subitems → shifted right one; icon draws in col 0. FIX: col-0 = item main text (Title), rest subitems.
+  - (j/l) Signed (artcraft/svchost) shown Not Verified: `X509Chain.Build` on code-signing certs fails. FIX: WinVerifyTrust for validity; publisher from cert O=/CN=; unsigned → LegalCopyright then CompanyName.
+  - **Crash fix**: `Marshal.StructureToPtr` was called with `fDeleteOld=true` on freshly-allocated memory in `PublisherHelper.IsAuthenticodeValid` → .NET freed garbage → AV in `coreclr.dll`. Fixed to `false`.
+  - App icon: `app.ico` (5 sizes: 16/24/32/48/256, PNG-compressed Vista ICO) generated via `System.Drawing` and wired via `<ApplicationIcon>` in csproj. Also `Icon.ExtractAssociatedIcon(Application.ExecutablePath)` used for tray.
+
+### Subtasks / Plan
+
+- [x] (a) release.ps1 → normal build, then copy runnable set (exe+dll+json+ServiceController.dll) to repo `bin\`
+- [x] (b) ASCII-only toolbar/menu labels; re-authored MainForm.cs (no emoji)
+- [x] (t,u) Toolbar: blinking blue "Update available" + "Check updates" button; startup + hourly; no popup
+- [x] (c) TabView.Populate: alignment fixed; icon in first (Title) column
+- [x] (d) Rename Arguments → Parameters
+- [x] (g) Add/Edit dialog: Comment removed; smaller
+- [x] (h) Browse opens image folder (Edit: image dir; Add: only if selected this session)
+- [x] (i) Smart SplitCommand for unquoted spaced paths
+- [x] (j) Publisher via WinVerifyTrust + LegalCopyright fallback
+- [x] (k) Tasks: filters removed; show all enabled/disabled
+- [x] (l) svchost/services verified (follows j)
+- [x] (m) Comment column removed
+- [x] (n) AutoWidth columns by default
+- [x] (o) Show disabled items (services/tasks all)
+- [x] (p) Alert card: white bg, readable layout
+- [x] (q) Monitor detects enabled/disabled changes → alerts
+- [x] (r) Status column → tick glyph (✓/✗ via \uXXXX escape)
+- [x] (s) "Run" command in apps right-click menu
+- [x] (e) Settings: full text + rate limits + link + Start-minimized checkbox
+- [x] (f) VT only via right-click; "2 / 70" format; good/bug icons; report link
+- [x] AppState migration (drop comment, rename params, autowidth)
+- [x] Crash fix (StructureToPtr AV)
+- [x] Custom app icon (task d)
+- [x] Start minimized to tray, default ON (task e)
+- [x] Rename "Recalc hashes" → "Refresh"; merged the two refresh buttons (task f)
+- [ ] Screenshot each tab (blocked by multi-monitor DPI in this agent env; user to capture on their machine)
 
 - **Status**: <span style="background-color:#22863a;color:#fff;padding:2px 8px;border-radius:12px;font-size:12px;">done</span>
 - **Type**: <span style="background-color:#0969da;color:#fff;padding:2px 8px;border-radius:12px;font-size:12px;">feat</span>

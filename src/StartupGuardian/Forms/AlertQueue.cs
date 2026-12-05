@@ -1,32 +1,31 @@
-using HectorBravo.StartupGuardian.Helpers;
 using HectorBravo.StartupGuardian.Models;
+using HectorBravo.StartupGuardian.Monitors;
 
 namespace HectorBravo.StartupGuardian.Forms;
 
-public enum AlertAction { Allow, Disable, Delete }
+public enum AlertAction { Allow, Disable, Delete, Reenable, Dismiss }
 
 public sealed record AlertDecision(StartupItem Item, AlertAction Action);
 
 /// <summary>
-/// Manages multiple detection alerts as compact, non-modal cards stacked at the
-/// bottom-right. No sound. New alerts do not mask pending ones — they stack. Each
-/// is resolved independently (Allow/Disable/Delete).
+/// Manages multiple detection alerts as compact, non-modal WHITE cards stacked at the
+/// bottom-right (no sound, no masking). New/Enabled cards offer Allow/Disable/Delete;
+/// Disabled cards offer Re-enable/Dismiss. Each is resolved independently.
 /// </summary>
 public sealed class AlertQueue
 {
     private readonly List<AlertCard> _cards = new();
-    private const int CardW = 430;
-    private const int CardH = 178;
+    private const int CardW = 460;
+    private const int CardH = 210;
     private const int Gap = 10;
 
     public event EventHandler<AlertDecision>? ItemResolved;
-
     public int Count => _cards.Count;
 
-    public void Enqueue(Form owner, StartupItem item)
+    public void Enqueue(Form owner, StartupItem item, MonitorChange kind)
     {
-        var card = new AlertCard(item);
-        card.Resolved += (s, decision) => Resolve(card, decision);
+        var card = new AlertCard(item, kind);
+        card.Resolved += (_, decision) => Resolve(card, decision);
         _cards.Add(card);
         Relayout();
         card.Show(owner);
@@ -46,8 +45,7 @@ public sealed class AlertQueue
         var area = Screen.PrimaryScreen?.WorkingArea ?? new Rectangle(0, 0, 1280, 1024);
         for (int i = 0; i < _cards.Count; i++)
         {
-            // newest at the bottom; older stack upward
-            int fromBottom = _cards.Count - i;
+            int fromBottom = _cards.Count - i; // newest at bottom; older stack upward
             var c = _cards[i];
             c.Location = new Point(
                 area.Right - CardW - Gap,
@@ -57,78 +55,94 @@ public sealed class AlertQueue
     }
 }
 
-/// <summary>A single compact alert card (non-modal, small).</summary>
+/// <summary>A single compact, readable, white-background alert card (non-modal).</summary>
 public sealed class AlertCard : Form
 {
     public event EventHandler<AlertDecision>? Resolved;
 
-    public AlertCard(StartupItem item)
+    public AlertCard(StartupItem item, MonitorChange kind)
     {
         Text = "Startup Guardian";
         FormBorderStyle = FormBorderStyle.FixedToolWindow;
         StartPosition = FormStartPosition.Manual;
-        Size = new Size(430, 178);
+        Size = new Size(460, 210);
         ShowInTaskbar = false;
         TopMost = true;
-        BackColor = RowBg(item);
+        BackColor = Color.White;
 
-        var colorKind = item.Kind;
-        string kindText = colorKind switch
+        string title = kind switch
         {
-            PublisherKind.FileNotFound => "image not found",
-            PublisherKind.NotVerified => "not verified",
-            PublisherKind.Microsoft => "Microsoft",
-            PublisherKind.Other => item.Publisher,
-            _ => ""
+            MonitorChange.New => "New startup item detected",
+            MonitorChange.Enabled => "Startup item enabled",
+            MonitorChange.Disabled => "Startup item disabled",
+            _ => "Startup change detected",
+        };
+        Color header = kind switch
+        {
+            MonitorChange.Enabled => Color.FromArgb(46, 140, 67),
+            MonitorChange.Disabled => Color.FromArgb(196, 138, 34),
+            _ => Color.FromArgb(176, 32, 32),
         };
 
-        var header = new Panel { Dock = DockStyle.Top, Height = 24, BackColor = Color.FromArgb(180, 30, 30) };
-        var banner = new Label { Text = "New startup item detected", Dock = DockStyle.Fill, ForeColor = Color.White, Font = new Font("Segoe UI", 9, FontStyle.Bold), TextAlign = ContentAlignment.MiddleCenter };
-        header.Controls.Add(banner);
+        var headerPanel = new Panel { Dock = DockStyle.Top, Height = 30, BackColor = header };
+        headerPanel.Controls.Add(new Label
+        {
+            Text = title,
+            Dock = DockStyle.Fill,
+            ForeColor = Color.White,
+            Font = new Font("Segoe UI", 10, FontStyle.Bold),
+            TextAlign = ContentAlignment.MiddleCenter,
+        });
 
-        var body = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 4, Padding = new Padding(10, 4, 10, 2) };
-        body.Controls.Add(Line("Location:", item.LocationDisplay, 0), 0, 0);
-        body.Controls.Add(Line("Name:", item.Name, 1), 0, 1);
-        var cmd = Line("Value:", item.Command, 2);
-        ((Label)cmd.Controls[1]).MaximumSize = new Size(410, 34);
-        body.Controls.Add(cmd, 0, 2);
-        body.Controls.Add(Line("Publisher:", kindText, 3), 0, 3);
+        var body = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 4, Padding = new Padding(14, 10, 14, 4) };
+        body.Controls.Add(Row("Location:", item.LocationDisplay, 20), 0, 0);
+        body.Controls.Add(Row("Name:", item.Name, 20), 0, 1);
+        body.Controls.Add(Row("Command:", item.Command, 54), 0, 2);
+        body.Controls.Add(Row("Image:", item.FileNotFound ? "not found" : item.ImagePath, 20), 0, 3);
 
-        var btns = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 40, FlowDirection = FlowDirection.RightToLeft, Padding = new Padding(6, 4, 8, 6) };
-        var bDel = new Button { Text = "Delete", Width = 82 };
-        var bDis = new Button { Text = "Disable", Width = 82 };
-        var bAll = new Button { Text = "Allow", Width = 82 };
-        bDel.Click += (_, _) => Resolved?.Invoke(this, new AlertDecision(item, AlertAction.Delete));
-        bDis.Click += (_, _) => Resolved?.Invoke(this, new AlertDecision(item, AlertAction.Disable));
-        bAll.Click += (_, _) => Resolved?.Invoke(this, new AlertDecision(item, AlertAction.Allow));
-        btns.Controls.AddRange(new Control[] { bDel, bDis, bAll });
+        var btns = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 46, FlowDirection = FlowDirection.RightToLeft, Padding = new Padding(6, 4, 12, 6) };
+        if (kind == MonitorChange.Disabled)
+        {
+            var dismiss = new Button { Text = "Dismiss", Width = 96 };
+            var reenable = new Button { Text = "Re-enable", Width = 96 };
+            dismiss.Click += (_, _) => Resolved?.Invoke(this, new AlertDecision(item, AlertAction.Dismiss));
+            reenable.Click += (_, _) => Resolved?.Invoke(this, new AlertDecision(item, AlertAction.Reenable));
+            btns.Controls.AddRange(new Control[] { dismiss, reenable });
+        }
+        else
+        {
+            var del = new Button { Text = "Delete", Width = 84 };
+            var disable = new Button { Text = "Disable", Width = 84 };
+            var allow = new Button { Text = "Allow", Width = 84 };
+            del.Click += (_, _) => Resolved?.Invoke(this, new AlertDecision(item, AlertAction.Delete));
+            disable.Click += (_, _) => Resolved?.Invoke(this, new AlertDecision(item, AlertAction.Disable));
+            allow.Click += (_, _) => Resolved?.Invoke(this, new AlertDecision(item, AlertAction.Allow));
+            btns.Controls.AddRange(new Control[] { del, disable, allow });
+        }
 
         Controls.Add(body);
-        Controls.Add(header);
+        Controls.Add(headerPanel);
         Controls.Add(btns);
     }
 
-    private static Panel Line(string label, string value, int _)
+    private static Panel Row(string label, string value, int h)
     {
-        var p = new Panel { Dock = DockStyle.Fill, Height = 22 };
-        var l = new Label { Text = label, AutoSize = true, Font = new Font("Segoe UI", 8, FontStyle.Bold), Location = new Point(0, 3) };
-        var v = new Label { Text = value, AutoEllipsis = true, Location = new Point(66, 3), Width = 340, Font = new Font("Segoe UI", 8), Anchor = AnchorStyles.Left | AnchorStyles.Right | AnchorStyles.Top };
-        p.Controls.Add(l);
-        p.Controls.Add(v);
+        var p = new Panel { Dock = DockStyle.Fill, Height = h };
+        p.Controls.Add(new Label { Text = label, AutoSize = true, Font = new Font("Segoe UI", 9, FontStyle.Bold), Location = new Point(0, 2) });
+        p.Controls.Add(new Label
+        {
+            Text = value,
+            Location = new Point(74, 2),
+            Width = 360,
+            Height = h - 4,
+            Font = new Font("Segoe UI", 9),
+            ForeColor = Color.FromArgb(20, 20, 20),
+            Anchor = AnchorStyles.Left | AnchorStyles.Top | AnchorStyles.Right,
+            AutoEllipsis = false,
+        });
         return p;
     }
 
     public void SetPendingCount(int count)
-    {
-        Text = count > 1 ? $"Startup Guardian ({count} pending)" : "Startup Guardian";
-    }
-
-    private static Color RowBg(StartupItem it) => it.Kind switch
-    {
-        PublisherKind.FileNotFound => Color.FromArgb(255, 244, 204),
-        PublisherKind.NotVerified => Color.FromArgb(255, 220, 220),
-        PublisherKind.Microsoft => Color.FromArgb(220, 233, 255),
-        PublisherKind.Other => Color.FromArgb(223, 245, 223),
-        _ => Color.White,
-    };
+        => Text = count > 1 ? $"Startup Guardian ({count} pending)" : "Startup Guardian";
 }

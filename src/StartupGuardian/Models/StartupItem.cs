@@ -68,6 +68,8 @@ public sealed class StartupItem
     public string FileHash { get; set; } = "";
     /// <summary>True when the referenced image file does not exist.</summary>
     public bool FileNotFound { get; set; }
+    /// <summary>True when the image path contains spaces but the command left it unquoted (fix candidate).</summary>
+    public bool NeedsQuotes { get; set; }
     /// <summary>Path to load the display icon from.</summary>
     public string? IconPath { get; set; }
     /// <summary>When the item's command/hash last changed (from persisted state; display only).</summary>

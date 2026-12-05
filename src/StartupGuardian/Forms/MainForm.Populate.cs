@@ -1,4 +1,4 @@
-﻿using HectorBravo.StartupGuardian.Helpers;
+using HectorBravo.StartupGuardian.Helpers;
 using HectorBravo.StartupGuardian.Models;
 using HectorBravo.StartupGuardian.State;
 
@@ -7,27 +7,27 @@ namespace HectorBravo.StartupGuardian.Forms;
 public sealed partial class MainForm
 {
     private readonly VirusTotalClient _vt = new();
-    private CancellationTokenSource? _vtCts;
 
+    // NOTE: the FIRST column in each set hosts the row icon (ListView draws the icon
+    // in column 0), so "Title" leads every tab. Widths are fallbacks (AutoWidth on).
     private static List<ColumnDef> AppsDefaults() => new()
     {
-        new() { Id = "status", Header = "Status", Width = 80 },
-        new() { Id = "title", Header = "Title", Width = 200 },
+        new() { Id = "title", Header = "Title", Width = 220 },
+        new() { Id = "status", Header = "Status", Width = 60 },
         new() { Id = "description", Header = "Description", Width = 180 },
-        new() { Id = "publisher", Header = "Publisher", Width = 180 },
-        new() { Id = "command", Header = "Command", Width = 360 },
-        new() { Id = "imagepath", Header = "Image Path", Width = 320 },
-        new() { Id = "arguments", Header = "Arguments", Width = 200 },
+        new() { Id = "publisher", Header = "Publisher", Width = 200 },
+        new() { Id = "imagepath", Header = "Image Path", Width = 340 },
+        new() { Id = "arguments", Header = "Parameters", Width = 160 },
+        new() { Id = "command", Header = "Command", Width = 360, Visible = false },
         new() { Id = "location", Header = "Location", Width = 160 },
-        new() { Id = "comment", Header = "Comment", Width = 120, Visible = false },
         new() { Id = "lastchange", Header = "Last change", Width = 130 },
         new() { Id = "virus", Header = "VirusTotal", Width = 90 },
     };
 
     private static List<ColumnDef> ServicesDefaults() => new()
     {
-        new() { Id = "status", Header = "Status", Width = 80 },
-        new() { Id = "title", Header = "Title", Width = 220 },
+        new() { Id = "title", Header = "Title", Width = 240 },
+        new() { Id = "status", Header = "Status", Width = 60 },
         new() { Id = "description", Header = "Description", Width = 260 },
         new() { Id = "publisher", Header = "Publisher", Width = 200 },
         new() { Id = "imagepath", Header = "Image Path", Width = 360 },
@@ -38,12 +38,12 @@ public sealed partial class MainForm
 
     private static List<ColumnDef> TasksDefaults() => new()
     {
-        new() { Id = "status", Header = "Status", Width = 80 },
         new() { Id = "title", Header = "Title", Width = 220 },
-        new() { Id = "description", Header = "Description", Width = 220 },
+        new() { Id = "status", Header = "Status", Width = 60 },
+        new() { Id = "description", Header = "Description", Width = 200 },
         new() { Id = "publisher", Header = "Publisher", Width = 200 },
         new() { Id = "imagepath", Header = "Image Path", Width = 340 },
-        new() { Id = "arguments", Header = "Arguments", Width = 200 },
+        new() { Id = "arguments", Header = "Parameters", Width = 160 },
         new() { Id = "taskpath", Header = "Task Path", Width = 260 },
         new() { Id = "lastrun", Header = "Last Run", Width = 130 },
         new() { Id = "lastresult", Header = "Last Result", Width = 100 },
@@ -78,8 +78,8 @@ public sealed partial class MainForm
         // Apps: scan synchronously so the visible tab fills immediately.
         var apps = ScanCategory(ItemCategory.Apps);
         ApplyLastChanges(apps);
+        ApplyVtCache(apps);
         _appsView.SetItems(apps);
-        KickVirusTotal(_appsView);
 
         // Services + Tasks: (re)load in the background so the UI stays responsive.
         LoadTabAsync(_servicesView);
@@ -117,12 +117,12 @@ public sealed partial class MainForm
         {
             var items = ScanCategory(cat);
             ApplyLastChanges(items);
+            ApplyVtCache(items);
             view.Page.BeginInvoke(() =>
             {
                 view.SetItems(items);
                 UpdateStatus();
             });
-            KickVirusTotal(view);
         });
     }
 
@@ -134,6 +134,7 @@ public sealed partial class MainForm
         foreach (var it in items)
         {
             var sig = it.ChangeSig;
+            if (!string.IsNullOrEmpty(it.FileHash)) _state.Hashes[it.Key] = it.FileHash;
             if (_state.Baseline.TryGetValue(it.Key, out var prev))
             {
                 if (prev != sig)
@@ -155,42 +156,62 @@ public sealed partial class MainForm
         if (dirty) _state.Save();
     }
 
-    /// <summary>Fill VirusTotal scores from cache; queue live checks when a key is set.</summary>
-    private void KickVirusTotal(TabView view)
+    /// <summary>Fill VirusTotal scores from the persisted cache only. Live lookups are
+    /// never automatic - the user triggers them per row (right-click, Check VirusTotal).</summary>
+    private void ApplyVtCache(IReadOnlyList<StartupItem> items)
     {
+        foreach (var it in items)
+        {
+            if (it.Kind == PublisherKind.FileNotFound || string.IsNullOrEmpty(it.FileHash))
+            {
+                it.VtScore = "";
+                continue;
+            }
+            it.VtScore = _state.Vt.TryGetValue(it.FileHash, out var c) ? c.Score : "";
+        }
+    }
+
+    /// <summary>Manual, user-initiated VirusTotal lookup for a single row. Result cached
+    /// keyed by the image SHA256, so it is reused until the binary hash changes.</summary>
+    private async Task CheckVirusTotalRowAsync(StartupItem item)
+    {
+        if (item == null) return;
         if (string.IsNullOrEmpty(_state.VtApiKey))
         {
-            foreach (var it in view.Items)
-                if (it.Kind != PublisherKind.FileNotFound && !string.IsNullOrEmpty(it.FileHash))
-                    it.VtScore = "N/A";
-            view.Populate();
+            MessageBox.Show(this, "Set a VirusTotal API key in Settings first.", "VirusTotal",
+                MessageBoxButtons.OK, MessageBoxIcon.Information);
             return;
         }
-
-        var pending = new List<StartupItem>();
-        foreach (var it in view.Items)
+        if (item.Kind == PublisherKind.FileNotFound || string.IsNullOrEmpty(item.FileHash))
         {
-            if (it.Kind == PublisherKind.FileNotFound || string.IsNullOrEmpty(it.FileHash)) continue;
-            if (_state.Vt.TryGetValue(it.FileHash, out var cached))
-                it.VtScore = cached.Score;
-            else { it.VtScore = "â€¦"; pending.Add(it); }
+            MessageBox.Show(this, "This item has no image file to scan.", "VirusTotal",
+                MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
         }
-        view.Populate();
-        if (pending.Count == 0) return;
-
-        _ = Task.Run(async () =>
+        if (_state.Vt.TryGetValue(item.FileHash, out var cached))
         {
-            var token = _vtCts?.Token ?? CancellationToken.None;
-            foreach (var it in pending)
-            {
-                var score = await _vt.GetScoreAsync(it.FileHash, _state.VtApiKey, token).ConfigureAwait(false);
-                var result = score ?? "n/a";
-                it.VtScore = result;
-                _state.Vt[it.FileHash] = new AppState.VtEntry { Score = result, CheckedAt = DateTime.Now.ToString("o") };
-                try { view.Page.BeginInvoke(() => view.Populate()); } catch { }
-            }
-            _state.Save();
-        });
+            item.VtScore = cached.Score;
+            ActiveView.Populate();
+            return;
+        }
+        var view = ActiveView;
+        item.VtScore = "\u2026";
+        view.Populate();
+        var score = await _vt.GetScoreAsync(item.FileHash, _state.VtApiKey);
+        item.VtScore = score ?? "not found";
+        _state.Vt[item.FileHash] = new AppState.VtEntry { Score = item.VtScore, CheckedAt = DateTime.Now.ToString("o") };
+        _state.Save();
+        view.Populate();
+    }
+
+    /// <summary>Re-hash all images now: clears stored hashes + baseline and rescans, so
+    /// change detection re-evaluates against fresh SHA256 values.</summary>
+    public void RecalculateHashes()
+    {
+        _state.Hashes.Clear();
+        _state.Baseline.Clear();
+        _state.Save();
+        RefreshItems();
     }
 
     private void UpdateStatus()

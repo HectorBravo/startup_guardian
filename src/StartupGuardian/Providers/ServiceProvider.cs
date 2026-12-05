@@ -14,10 +14,12 @@ public sealed class ServiceProvider : IStartupProvider
         {
             foreach (var svc in ServiceController.GetServices())
             {
-                // Only report Auto-start services (they run at boot)
-                if (svc.StartType != ServiceStartMode.Automatic) continue;
-
                 var (imagePath, description) = GetServiceDetails(svc.ServiceName);
+                var mode = StartModeDisplay(svc.StartType);
+                // A service is treated as "enabled" when it is configured to start
+                // automatically (Automatic / Automatic (Delayed) / Boot / System).
+                bool enabled = svc.StartType is ServiceStartMode.Automatic or ServiceStartMode.Boot
+                    or ServiceStartMode.System;
 
                 results.Add(new StartupItem
                 {
@@ -25,18 +27,28 @@ public sealed class ServiceProvider : IStartupProvider
                     Command = imagePath,          // image path drives enrichment (publisher/icon/hash)
                     Description = description ?? "",
                     Location = LocationKind.Service,
-                    LocationDisplay = "Service (Auto)",
+                    LocationDisplay = $"Service ({mode})",
                     Category = ItemCategory.Services,
-                    IsEnabled = true,
+                    IsEnabled = enabled,
                     IsService = true,
                     ServiceName = svc.ServiceName,
-                    OriginalServiceStartType = "Auto",
+                    OriginalServiceStartType = mode,
                 });
             }
         }
         catch { }
         return results;
     }
+
+    private static string StartModeDisplay(ServiceStartMode m) => m switch
+    {
+        ServiceStartMode.Automatic => "Auto",
+        ServiceStartMode.Manual => "Manual",
+        ServiceStartMode.Disabled => "Disabled",
+        ServiceStartMode.Boot => "Boot",
+        ServiceStartMode.System => "System",
+        _ => "Unknown",
+    };
 
     /// <summary>Read the service's ImagePath + Description from its registry key.</summary>
     private static (string ImagePath, string? Description) GetServiceDetails(string serviceName)

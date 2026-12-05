@@ -53,7 +53,10 @@ public sealed class VirusTotalClient
             int Mal(string k) => stats.TryGetProperty(k, out var v) && v.TryGetInt32(out var n) ? n : 0;
             int malicious = Mal("malicious");
             int suspicious = Mal("suspicious");
-            return $"{malicious}/{suspicious}";
+            int total = malicious + suspicious + Mal("clean") + Mal("harmless")
+                + Mal("undetected") + Mal("timeout") + Mal("failure");
+            int detected = malicious + suspicious;
+            return $"{detected} / {total}";
         }
         catch
         {

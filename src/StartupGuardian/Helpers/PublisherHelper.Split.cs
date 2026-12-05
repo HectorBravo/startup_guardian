@@ -2,44 +2,58 @@ namespace HectorBravo.StartupGuardian.Helpers;
 
 public static partial class PublisherHelper
 {
-    /// <summary>Split a command line into (imagePath, arguments), honoring quotes.</summary>
-    public static (string Image, string Args) SplitCommand(string command)
+    // Extensions that mark a runnable image. Used to find the image part of a
+    // command line where the path and/or name may contain spaces unquoted.
+    private static readonly string[] ImageExts =
     {
-        if (string.IsNullOrWhiteSpace(command)) return ("", "");
+        ".exe", ".bat", ".cmd", ".com", ".scr", ".vbs", ".vbe", ".msc", ".cpl", ".lnk", ".dll",
+    };
+
+    /// <summary>Split a command line into (imagePath, arguments, needsQuotes).
+    /// needsQuotes is true when the image path contains spaces yet the command left it
+    /// unquoted — the path should have been placed inside quotation marks.</summary>
+    public static (string Image, string Args, bool NeedsQuotes) SplitCommand(string command)
+    {
+        if (string.IsNullOrWhiteSpace(command)) return ("", "", false);
         command = command.Trim();
 
+        // 1) Quoted image path.
         if (command[0] == '"')
         {
             int end = command.IndexOf('"', 1);
-            if (end < 0) return (command.Trim('"'), "");
+            if (end < 0) return (command.Trim('"'), "", false);
             var image = command[1..end];
             var rest = command.Length > end + 1 ? command[(end + 1)..].Trim() : "";
-            return (image, rest);
+            return (image, rest, false);
         }
 
-        if (command.Length <= 4 || !command.Contains(' '))
-            return (command, "");
+        // 2) No spaces at all → the whole thing is the image (never needs quotes).
+        if (!command.Contains(' ')) return (command, "", false);
 
-        // Unquoted paths that may contain spaces: find an .exe/.bat/.cmd prefix.
-        string? candidate = null;
-        for (int i = command.Length; i > 0; i--)
+        // 3) Unquoted with spaces: find the LONGEST leading prefix that both ends in a
+        //    known image extension and exists on disk.
+        for (int i = command.Length; i >= 4; i--)
         {
             var sub = command[..i];
-            if (sub.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ||
-                sub.EndsWith(".bat", StringComparison.OrdinalIgnoreCase) ||
-                sub.EndsWith(".cmd", StringComparison.OrdinalIgnoreCase))
-            {
-                candidate = sub;
-                break;
-            }
-            if (command[i - 1] == ' ') break; // no extension before the first space → give up on extension match
+            bool extMatch = false;
+            foreach (var ext in ImageExts)
+                if (sub.EndsWith(ext, StringComparison.OrdinalIgnoreCase)) { extMatch = true; break; }
+            if (!extMatch) continue;
+            try { if (File.Exists(sub)) return (sub, command[i..].Trim(), sub.Contains(' ')); }
+            catch { }
         }
 
-        if (candidate == null)
+        // 4) No existing image found — fall back to the longest extension-terminated prefix.
+        for (int i = command.Length; i >= 4; i--)
         {
-            int idx = command.IndexOf(' ');
-            return (command[..idx], command[(idx + 1)..].Trim());
+            var sub = command[..i];
+            foreach (var ext in ImageExts)
+                if (sub.EndsWith(ext, StringComparison.OrdinalIgnoreCase))
+                    return (sub, command[i..].Trim(), sub.Contains(' '));
         }
-        return (candidate, command[candidate.Length..].Trim());
+
+        // 5) Plain first-space split (image before the first space has no space itself).
+        int sp = command.IndexOf(' ');
+        return (command[..sp], command[(sp + 1)..].Trim(), false);
     }
 }

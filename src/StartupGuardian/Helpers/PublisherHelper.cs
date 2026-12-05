@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using HectorBravo.StartupGuardian.Models;
@@ -14,42 +15,39 @@ public static partial class PublisherHelper
     /// <summary>Populates ImagePath, Arguments, FileNotFound, FileHash, Publisher, IsVerified, Kind, Description.</summary>
     public static void Enrich(StartupItem item)
     {
-        var (image, args) = SplitCommand(item.Command);
+        var (image, args, needsQuotes) = SplitCommand(item.Command);
         item.ImagePath = image;
         item.Arguments = args;
+        item.NeedsQuotes = needsQuotes;
 
         var exists = false;
         try { exists = !string.IsNullOrEmpty(image) && File.Exists(image); } catch { }
         item.FileNotFound = !exists;
         item.IconPath = string.IsNullOrEmpty(image) ? null : image;
 
-        if (exists)
-        {
-            try
-            {
-                var vi = FileVersionInfo.GetVersionInfo(image);
-                if (!string.IsNullOrEmpty(vi.FileDescription)) item.Description = vi.FileDescription;
-            }
-            catch { }
-
-            try { item.FileHash = Sha256(image); } catch { item.FileHash = ""; }
-
-            var (publisher, verified) = GetPublisher(image);
-            item.Publisher = publisher;
-            item.IsVerified = verified;
-
-            if (verified)
-                item.Kind = publisher.Contains("Microsoft", StringComparison.OrdinalIgnoreCase)
-                    ? PublisherKind.Microsoft : PublisherKind.Other;
-            else
-                item.Kind = PublisherKind.NotVerified;
-        }
-        else
+        if (!exists)
         {
             item.Kind = PublisherKind.FileNotFound;
             item.Publisher = "";
             item.IsVerified = false;
+            return;
         }
+
+        try { var vi = FileVersionInfo.GetVersionInfo(image); if (!string.IsNullOrEmpty(vi.FileDescription)) item.Description = vi.FileDescription; }
+        catch { }
+
+        try { item.FileHash = Sha256(image); } catch { item.FileHash = ""; }
+
+        bool verified = IsAuthenticodeValid(image);
+        string publisher = GetPublisherName(image);
+        item.Publisher = publisher;
+        item.IsVerified = verified;
+
+        if (verified)
+            item.Kind = publisher.Contains("Microsoft", StringComparison.OrdinalIgnoreCase)
+                ? PublisherKind.Microsoft : PublisherKind.Other;
+        else
+            item.Kind = PublisherKind.NotVerified;
     }
 
     /// <summary>Compute SHA256 hex of a file (streamed).</summary>
@@ -61,33 +59,37 @@ public static partial class PublisherHelper
         return Convert.ToHexString(hash);
     }
 
-    /// <summary>Returns (publisherName, isValidSignature) from the embedded Authenticode cert.</summary>
-    private static (string Publisher, bool Verified) GetPublisher(string path)
+    /// <summary>
+    /// Publisher display name: the Authenticode certificate subject (O= then CN=),
+    /// falling back to the file's Copyright then Company version-info fields.
+    /// </summary>
+    private static string GetPublisherName(string path)
     {
         try
         {
             using var cert = new X509Certificate2(path);
-            if (cert == null || string.IsNullOrEmpty(cert.Thumbprint))
-                return (CompanyNameSafe(path), false);
-
-            using var chain = new X509Chain();
-            chain.ChainPolicy.RevocationMode = X509RevocationMode.NoCheck; // fast; avoid hangs
-            chain.ChainPolicy.VerificationFlags = X509VerificationFlags.NoFlag;
-            bool valid = chain.Build(cert);
-
             var name = ExtractOrgOrCn(cert.Subject);
-            if (string.IsNullOrEmpty(name)) name = CompanyNameSafe(path);
-            return (name, valid);
+            if (!string.IsNullOrEmpty(name)) return name;
         }
-        catch
+        catch { /* unsigned - no embedded cert */ }
+
+        try
         {
-            return (CompanyNameSafe(path), false); // unsigned → X509Certificate2 throws
+            var vi = FileVersionInfo.GetVersionInfo(path);
+            if (!string.IsNullOrEmpty(vi.LegalCopyright)) return CleanCopyright(vi.LegalCopyright!);
+            if (!string.IsNullOrEmpty(vi.CompanyName)) return vi.CompanyName!;
         }
+        catch { }
+        return "";
     }
 
-    private static string CompanyNameSafe(string path)
+    /// <summary>Strip a leading (c)/(C)/(copyright symbol) from a copyright string for display.</summary>
+    private static string CleanCopyright(string s)
     {
-        try { return FileVersionInfo.GetVersionInfo(path).CompanyName ?? ""; } catch { return ""; }
+        s = s.Trim();
+        foreach (var prefix in new[] { "(c)", "(C)", "\u00a9" })
+            if (s.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) { s = s[prefix.Length..].Trim(); break; }
+        return s;
     }
 
     /// <summary>Extract O= (organization) or CN= from a distinguished name.</summary>
@@ -106,4 +108,89 @@ public static partial class PublisherHelper
         }
         return org ?? cn ?? "";
     }
+
+    // ---- Authenticode (WinVerifyTrust) ----
+
+    private static readonly Guid WinTrustActionGenericVerifyV2 =
+        new("00AAC56B-CD44-11d0-8CC2-00C04FC295EE");
+
+    private const uint WTD_UI_NONE = 2;
+    private const uint WTD_REVOKE_NONE = 0;
+    private const uint WTD_CHOICE_FILE = 1;
+    private const uint WTD_STATEACTION_IGNORE = 0;
+    private const uint WTD_CACHE_ONLY_URL_RETRIEVAL = 0x00001000;
+    private const uint ERROR_SUCCESS = 0;
+
+    /// <summary>Returns true if the file has a valid, trusted Authenticode signature.</summary>
+    private static bool IsAuthenticodeValid(string path)
+    {
+        try
+        {
+            var fileInfo = new WINTRUST_FILE_INFO
+            {
+                cbStruct = (uint)Marshal.SizeOf<WINTRUST_FILE_INFO>(),
+                pcwszFilePath = path,
+                hFile = IntPtr.Zero,
+                pgKnownSubject = IntPtr.Zero,
+            };
+            IntPtr pFileInfo = Marshal.AllocHGlobal((int)fileInfo.cbStruct);
+            try
+            {
+                // fDeleteOld=false — memory is fresh; passing true makes .NET CoTaskMemFree
+                // whatever garbage bytes were there, which AVs.
+                Marshal.StructureToPtr(fileInfo, pFileInfo, false);
+                var wd = new WINTRUST_DATA
+                {
+                    cbStruct = (uint)Marshal.SizeOf<WINTRUST_DATA>(),
+                    pPolicyCallbackData = IntPtr.Zero,
+                    pSIPClientData = IntPtr.Zero,
+                    dwUIChoice = WTD_UI_NONE,
+                    fdwRevocationChecks = WTD_REVOKE_NONE,
+                    dwUnionChoice = WTD_CHOICE_FILE,
+                    pFile = pFileInfo,
+                    dwStateAction = WTD_STATEACTION_IGNORE,
+                    hWVTStateData = IntPtr.Zero,
+                    pwszURLReference = IntPtr.Zero,
+                    dwProvFlags = WTD_CACHE_ONLY_URL_RETRIEVAL,
+                    dwUIContext = 0,
+                    pSignatureSettings = IntPtr.Zero,
+                };
+                Guid action = WinTrustActionGenericVerifyV2;
+                uint status = WinVerifyTrust(IntPtr.Zero, ref action, ref wd);
+                return status == ERROR_SUCCESS;
+            }
+            finally { Marshal.DestroyStructure<WINTRUST_FILE_INFO>(pFileInfo); Marshal.FreeHGlobal(pFileInfo); }
+        }
+        catch { return false; }
+    }
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct WINTRUST_FILE_INFO
+    {
+        public uint cbStruct;
+        [MarshalAs(UnmanagedType.LPWStr)] public string pcwszFilePath;
+        public IntPtr hFile;
+        public IntPtr pgKnownSubject;
+    }
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct WINTRUST_DATA
+    {
+        public uint cbStruct;
+        public IntPtr pPolicyCallbackData;
+        public IntPtr pSIPClientData;
+        public uint dwUIChoice;
+        public uint fdwRevocationChecks;
+        public uint dwUnionChoice;
+        public IntPtr pFile;
+        public uint dwStateAction;
+        public IntPtr hWVTStateData;
+        public IntPtr pwszURLReference;
+        public uint dwProvFlags;
+        public uint dwUIContext;
+        public IntPtr pSignatureSettings;
+    }
+
+    [DllImport("wintrust.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern uint WinVerifyTrust(IntPtr hwnd, ref Guid pgActionID, ref WINTRUST_DATA pWVTData);
 }

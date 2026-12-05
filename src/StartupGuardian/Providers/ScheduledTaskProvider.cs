@@ -43,21 +43,7 @@ public sealed class ScheduledTaskProvider : IStartupProvider
                     var taskName = taskNode.SelectSingleNode("t:RegistrationInfo/t:URI", nsmgr)?.InnerText ?? "";
                     if (string.IsNullOrEmpty(taskName)) continue;
 
-                    // Skip Microsoft system tasks to reduce noise
-                    if (taskName.StartsWith("\\Microsoft\\", StringComparison.OrdinalIgnoreCase)) continue;
-
-                    // Check for startup triggers (LogonTrigger, BootTrigger, SessionLogonTrigger)
-                    var triggers = taskNode.SelectNodes("t:Triggers/*", nsmgr);
-                    if (triggers == null || triggers.Count == 0) continue;
-
-                    bool isStartup = false;
-                    foreach (XmlNode trigger in triggers)
-                    {
-                        var tag = trigger.LocalName;
-                        if (tag == "LogonTrigger" || tag == "BootTrigger" || tag == "SessionLogonTrigger")
-                        { isStartup = true; break; }
-                    }
-                    if (!isStartup) continue;
+                    var taskDesc = taskNode.SelectSingleNode("t:RegistrationInfo/t:Description", nsmgr)?.InnerText ?? "";
 
                     // Get action
                     var actions = taskNode.SelectNodes("t:Actions/*", nsmgr);
@@ -82,6 +68,7 @@ public sealed class ScheduledTaskProvider : IStartupProvider
                     {
                         Name = Path.GetFileName(taskName),
                         Command = command,
+                        Description = taskDesc,
                         Location = LocationKind.ScheduledTask,
                         LocationDisplay = "Scheduled Task",
                         Category = ItemCategory.Tasks,

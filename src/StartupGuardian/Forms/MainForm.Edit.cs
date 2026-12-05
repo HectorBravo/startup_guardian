@@ -15,10 +15,11 @@ public sealed partial class MainForm
     {
         if (!item.IsRegistry)
         {
-            MessageBox.Show("Editing is supported for registry startup entries.", "Edit", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            MessageBox.Show("Editing is supported for registry startup entries.", "Edit",
+                MessageBoxButtons.OK, MessageBoxIcon.Information);
             return;
         }
-        using var dlg = new AddEditDialog(item.Name, item.ImagePath, item.Arguments, item.Location, item.Comment);
+        using var dlg = new AddEditDialog(item.Name, item.ImagePath, item.Arguments, item.Location);
         if (dlg.ShowDialog(this) != DialogResult.OK) return;
 
         try
@@ -26,7 +27,7 @@ public sealed partial class MainForm
             var provider = _providers.OfType<RegistryProvider>().First();
             provider.Delete(item); // remove old value (may be disabled-prefixed)
             var command = string.IsNullOrEmpty(dlg.ItemParameters) ? $"\"{dlg.ItemCommand}\"" : $"\"{dlg.ItemCommand}\" {dlg.ItemParameters}";
-            provider.Add(dlg.ItemName, command, dlg.ItemComment, dlg.SelectedLocation);
+            provider.Add(dlg.ItemName, command, "", dlg.SelectedLocation);
             _state.Baseline.Remove(item.Key);
             _monitor.UpdateBaseline();
             RefreshItems();
@@ -36,7 +37,7 @@ public sealed partial class MainForm
 
     private void ShowAddDialog()
     {
-        using var dlg = new AddEditDialog("", "", "", LocationKind.RegistryUserRun, "");
+        using var dlg = new AddEditDialog("", "", "", LocationKind.RegistryUserRun);
         if (dlg.ShowDialog(this) != DialogResult.OK) return;
 
         try
@@ -48,7 +49,7 @@ public sealed partial class MainForm
                 LocationKind.ScheduledTask or LocationKind.Service => _providers.OfType<ScheduledTaskProvider>().First(),
                 _ => _providers.OfType<RegistryProvider>().First(),
             };
-            provider.Add(dlg.ItemName, command, dlg.ItemComment, dlg.SelectedLocation);
+            provider.Add(dlg.ItemName, command, "", dlg.SelectedLocation);
             _monitor.UpdateBaseline();
             RefreshItems();
         }
@@ -77,7 +78,8 @@ public sealed partial class MainForm
         if (dlg.ShowDialog(this) == DialogResult.OK)
         {
             _state.Save();
-            KickVirusTotal(_appsView);
+            ApplyVtCache(_appsView.Items);
+            _appsView.Populate();
             UpdateStatus();
         }
     }
