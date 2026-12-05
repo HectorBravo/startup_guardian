@@ -5,8 +5,32 @@
 | Created | Task | Status | Type | Subtasks | Time Spent | Blockers |
 |---------|------|--------|------|----------|------------|----------|
 | 05-12-2026 05:16:48 | [T3: Autoruns polish batch (a-s + update banner)](#task-t3-autoruns-polish-batch) | <span style="background-color:#22863a;color:#fff;padding:2px 8px;border-radius:12px;font-size:12px;">done</span> | <span style="background-color:#9e6a03;color:#fff;padding:2px 8px;border-radius:12px;font-size:12px;">fix</span> | 24/25 | 2h 45m | none |
+| 06-12-2026 01:41:06 | [T4: Alert redesign + history/undo + whitelisting](#task-t4-alert-redesign--historyundo--whitelisting) | <span style="background-color:#22863a;color:#fff;padding:2px 8px;border-radius:12px;font-size:12px;">done</span> | <span style="background-color:#22863a;color:#fff;padding:2px 8px;border-radius:12px;font-size:12px;">feat</span> | 9/9 | 45m | none |
 
-> ✅ **3 completed task(s)** — [View completed tasks](#completed-tasks)
+> ✅ **4 completed task(s)** — [View completed tasks](#completed-tasks)
+
+---
+
+## Task T4: Alert redesign + history/undo + whitelisting
+
+- **Status**: <span style="background-color:#22863a;color:#fff;padding:2px 8px;border-radius:12px;font-size:12px;">done</span>
+- **Type**: <span style="background-color:#22863a;color:#fff;padding:2px 8px;border-radius:12px;font-size:12px;">feat</span>
+- **Created**: 06-12-2026 01:41:06
+- **Last Updated**: 06-12-2026 01:41:06
+- **Time Spent**: 45m
+- **Branch**: [`feat/ai-autoruns-style-tabs`](https://github.com/HectorBravo/startup_guardian/tree/feat/ai-autoruns-style-tabs)
+- **Commit(s)**: [8beca8c](https://github.com/HectorBravo/startup_guardian/commit/8beca8cc8c4bc55422e50b9cd2f244acf8436cb5)
+- **Blockers**: none
+- **Findings & Notes**:
+  - (a) Registry values now ALWAYS stored quoted (`BuildValue` in MainForm.Edit.cs) → no more false "needs quotes".
+  - (c) Stable display order: `_itemOrder` slot map in MainForm.cs; edits (delete+recreate) keep position.
+  - (d) Legend bar removed; row-color meaning now a hover tooltip (TabView.OnMouseMove).
+  - (e/f/h) AlertQueue rewritten: SterJo-style card (icon, Section/Name/Value, Digital Signature, wrapped readable text), timestamp "dd MMMM yyyy HH:mm:ss", Modified alerts show Previous vs Current (monitor now baselines command+sig, event carries prevCommand).
+  - (g) One card at a time; next shown only after resolving current.
+  - (i) `HistoryDialog` (tray → Action history) + `_state.History` (500 cap); Undo reverses Disable/Enable/Delete/Whitelist.
+  - (j) Whitelist: `_state.Whitelisted` (key→ISO), monitor skips whitelisted keys, Whitelist button on task/service alert cards, Whitelist column on Services+Tasks tabs, Whitelist/Un-whitelist in row menu.
+  - (k) Row menu greys out Enable when already enabled (and vice-versa).
+  - (l) ToggleItem now flips the row in place (Populate + UpdateStatus) instead of full rescan.
 
 ---
 
