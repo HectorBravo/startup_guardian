@@ -6,10 +6,39 @@
 |---------|------|--------|------|----------|------------|----------|
 | 05-12-2026 05:16:48 | [T3: Autoruns polish batch (a-s + update banner)](#task-t3-autoruns-polish-batch) | <span style="background-color:#22863a;color:#fff;padding:2px 8px;border-radius:12px;font-size:12px;">done</span> | <span style="background-color:#9e6a03;color:#fff;padding:2px 8px;border-radius:12px;font-size:12px;">fix</span> | 24/25 | 2h 45m | none |
 | 06-12-2026 01:41:06 | [T4: Alert redesign + history/undo + whitelisting](#task-t4-alert-redesign--historyundo--whitelisting) | <span style="background-color:#22863a;color:#fff;padding:2px 8px;border-radius:12px;font-size:12px;">done</span> | <span style="background-color:#22863a;color:#fff;padding:2px 8px;border-radius:12px;font-size:12px;">feat</span> | 9/9 | 45m | none |
+| 06-12-2026 03:14:45 | [T5: Batch a–v (tooltips, alerts, pserv services, MUI/env/lnk, VT badges, history)](#task-t5-batch-a-v) | <span style="background-color:#22863a;color:#fff;padding:2px 8px;border-radius:12px;font-size:12px;">done</span> | <span style="background-color:#22863a;color:#fff;padding:2px 8px;border-radius:12px;font-size:12px;">feat</span> | 20/22 | 1h 5m | none |
 
-> ✅ **4 completed task(s)** — [View completed tasks](#completed-tasks)
+> ✅ **5 completed task(s)** — [View completed tasks](#completed-tasks)
 
 ---
+
+## Task T5: Batch a–v
+
+- **Status**: <span style="background-color:#22863a;color:#fff;padding:2px 8px;border-radius:12px;font-size:12px;">done</span>
+- **Type**: <span style="background-color:#22863a;color:#fff;padding:2px 8px;border-radius:12px;font-size:12px;">feat</span>
+- **Created**: 06-12-2026 03:14:45
+- **Last Updated**: 06-12-2026 03:14:45
+- **Time Spent**: 1h 5m (this continuation session; earlier spans in prior commits)
+- **Branch**: [`feat/ai-autoruns-style-tabs`](https://github.com/HectorBravo/startup_guardian/tree/feat/ai-autoruns-style-tabs)
+- **Commit(s)**: [0abc212](https://github.com/HectorBravo/startup_guardian/commit/0abc2128cc8ba537cffb4175a97dbdd29806aea2)
+- **Blockers**: none
+- **Findings & Notes** (visually verified against running app — 3 tabs + alert card screenshots):
+  - (b/e/g) Toolbar/menus ASCII-clean (no mojibake); Title column draws the app icon **before** the text with a gap; Status column uses real toggle pills (green=on/grey=off), not a tick.
+  - (d) Legend row removed; row-color meaning shown as a hover tooltip. Color priority: file-not-found > not-verified > needs-quotes > verified-by-Microsoft > verified.
+  - (e) Alert card is SterJo-style: title bar + icon, red "New startup item detected!" banner, Section/Name/Value, item icon on the right, **Digital Signature on the right above the buttons**, Whitelist/Allow/Disable/Delete. (k/l) Card is compact, grey footer band. (f) Modified alerts show Previous vs Current. (g) One card at a time; next only after resolving.
+  - (c) Filter/search keeps focus on tab switch until the user clicks elsewhere.
+  - (e→services) Services tab no longer empty: 936 services, MUI-resolved localized **descriptions**, icons, pills. **Known gap (2 remaining):** some driver **Display Names** still render raw `@inf,%VAR%;` MUI tokens in the Title column (descriptions resolve, display names don't) — needs LoadMUIString on the INF's MUI pair.
+  - (f/pserv) `ServicePropertiesDialog` (new): pserv-style properties — Display Name, Description, Image Path, Startup Type dropdown (Boot/System/Automatic/Manual/Disabled), Log on (System/This Account+password), plus a row context menu (Start/Stop/Restart/Pause/Continue, Startup:…, Registry editor, Explorer, CMD, Copy, Properties).
+  - (h/i) Row context menu: Copy cell value; Go to registry entry (regedit jump).
+  - (j) Links (.lnk): signature/icon resolved from the **target** file (new `LnkHelper`), not the .lnk itself.
+  - (m) Service binary paths resolve (`\SystemRoot\`, `\??\`, etc.) via env/syspath expansion.
+  - (n/o) Services show Start mode + Run-as User columns.
+  - (q) Alert text is readable (wrapped, adequate contrast).
+  - (t/u/v) History dialog on the main window; Undo re-enabled when the recorded data can reverse it; "Flush all" + "Whitelisted" column + "Flush whitelisted" buttons.
+  - Chores: removed unused `System.ServiceProcess.ServiceController` NuGet ref; purged stale `0/0` VT cache entries; ColumnSchema bumped to 2 to reset stale column layouts. **Stripped all temporary `sg_dbg.log` diagnostics** (MainForm.Populate.cs, MainForm.Monitor.cs, RealtimeMonitor.cs) — app is silent again.
+
+---
+
 
 ## Task T4: Alert redesign + history/undo + whitelisting
 
