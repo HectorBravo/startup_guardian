@@ -17,6 +17,12 @@ public enum LocationKind
     Service
 }
 
+/// <summary>Which tab an item belongs to.</summary>
+public enum ItemCategory { Apps, Services, Tasks }
+
+/// <summary>Publisher verification state — drives row color (Autoruns scheme).</summary>
+public enum PublisherKind { Unknown, Microsoft, Other, NotVerified, FileNotFound }
+
 /// <summary>A single startup item found by scanning the system.</summary>
 public sealed class StartupItem
 {
@@ -30,6 +36,7 @@ public sealed class StartupItem
     public bool IsFolder { get; init; }
     public bool IsTask { get; init; }
     public bool IsService { get; init; }
+    public ItemCategory Category { get; init; } = ItemCategory.Apps;
 
     /// <summary>Registry path (for HKCU/HKLM items).</summary>
     public string? RegistryPath { get; set; }
@@ -44,6 +51,37 @@ public sealed class StartupItem
     /// <summary>Original start type for services (for restore on enable).</summary>
     public string? OriginalServiceStartType { get; init; }
 
+    // ---- Autoruns-style enrichment (S1) ----
+    /// <summary>Executable image path, split from arguments.</summary>
+    public string ImagePath { get; set; } = "";
+    /// <summary>Command-line arguments (everything after the image path).</summary>
+    public string Arguments { get; set; } = "";
+    /// <summary>Description from the file's version info (or task/service description).</summary>
+    public string Description { get; set; } = "";
+    /// <summary>Publisher name (certificate org or CompanyName).</summary>
+    public string Publisher { get; set; } = "";
+    /// <true> if the image has a valid digital signature.</true>
+    public bool IsVerified { get; set; }
+    /// <summary>Verification classification for row coloring.</summary>
+    public PublisherKind Kind { get; set; } = PublisherKind.Unknown;
+    /// <summary>SHA256 of the image (empty if file missing). Drives VT cache + change reset.</summary>
+    public string FileHash { get; set; } = "";
+    /// <summary>True when the referenced image file does not exist.</summary>
+    public bool FileNotFound { get; set; }
+    /// <summary>True when the image path contains spaces but the command left it unquoted (fix candidate).</summary>
+    public bool NeedsQuotes { get; set; }
+    /// <summary>Path to load the display icon from.</summary>
+    public string? IconPath { get; set; }
+    /// <summary>When the item's command/hash last changed (from persisted state; display only).</summary>
+    public DateTime? LastChange { get; set; }
+    /// <summary>VirusTotal score e.g. "1/70"; "" if unchecked, "N/A" if no key, "…" if checking.</summary>
+    public string VtScore { get; set; } = "";
+
+    /// <summary>Last task run time (Scheduled Tasks tab).</summary>
+    public string LastTaskRun { get; set; } = "";
+    /// <summary>Last task result (Scheduled Tasks tab).</summary>
+    public string LastTaskResult { get; set; } = "";
+
     /// <summary>Unique key for change detection.</summary>
     public string Key => IsRegistry
         ? $"REG|{RegistryPath}|{ValueName}"
@@ -52,4 +90,8 @@ public sealed class StartupItem
             : IsTask
                 ? $"TASK|{TaskPath}"
                 : $"SVC|{ServiceName}";
+
+    /// <summary>Signature used to detect that an item's definition changed.</summary>
+    public string ChangeSig => $"{Command}|{(!string.IsNullOrEmpty(FileHash) ? FileHash : "")}";
 }
+

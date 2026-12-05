@@ -9,6 +9,7 @@
     <AssemblyName>StartupGuardian</AssemblyName>
     <RootNamespace>HectorBravo.StartupGuardian</RootNamespace>
     <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>app.ico</ApplicationIcon>
     <ReleaseInfoFile>$(MSBuildProjectDirectory)\releaseinfo.txt</ReleaseInfoFile>
   </PropertyGroup>
 

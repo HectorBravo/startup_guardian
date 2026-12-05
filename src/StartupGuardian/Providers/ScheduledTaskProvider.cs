@@ -26,6 +26,11 @@ public sealed class ScheduledTaskProvider : IStartupProvider
 
             if (proc.ExitCode != 0 || string.IsNullOrEmpty(output)) return results;
 
+            // schtasks /query /xml emits one <?xml?> declaration per task inside a single
+            // <Tasks> wrapper, which is not valid XML. Strip every XML prolog so the
+            // remaining <Tasks>root</Tasks> parses as one document.
+            output = System.Text.RegularExpressions.Regex.Replace(output, "<\\?xml[^>]*\\?>", "");
+
             var doc = new XmlDocument();
             doc.LoadXml(output);
             var nsmgr = new XmlNamespaceManager(doc.NameTable);
@@ -38,21 +43,7 @@ public sealed class ScheduledTaskProvider : IStartupProvider
                     var taskName = taskNode.SelectSingleNode("t:RegistrationInfo/t:URI", nsmgr)?.InnerText ?? "";
                     if (string.IsNullOrEmpty(taskName)) continue;
 
-                    // Skip Microsoft system tasks to reduce noise
-                    if (taskName.StartsWith("\\Microsoft\\", StringComparison.OrdinalIgnoreCase)) continue;
-
-                    // Check for startup triggers (LogonTrigger, BootTrigger, SessionLogonTrigger)
-                    var triggers = taskNode.SelectNodes("t:Triggers/*", nsmgr);
-                    if (triggers == null || triggers.Count == 0) continue;
-
-                    bool isStartup = false;
-                    foreach (XmlNode trigger in triggers)
-                    {
-                        var tag = trigger.LocalName;
-                        if (tag == "LogonTrigger" || tag == "BootTrigger" || tag == "SessionLogonTrigger")
-                        { isStartup = true; break; }
-                    }
-                    if (!isStartup) continue;
+                    var taskDesc = taskNode.SelectSingleNode("t:RegistrationInfo/t:Description", nsmgr)?.InnerText ?? "";
 
                     // Get action
                     var actions = taskNode.SelectNodes("t:Actions/*", nsmgr);
@@ -69,15 +60,23 @@ public sealed class ScheduledTaskProvider : IStartupProvider
                     var stateNode = taskNode.SelectSingleNode("t:Settings/t:Enabled", nsmgr);
                     bool enabled = stateNode == null || stateNode.InnerText.Equals("true", StringComparison.OrdinalIgnoreCase);
 
+                    // Execution history (present when the task persists history).
+                    var lastRun = taskNode.SelectSingleNode("t:Settings/t:ExecutionHistory/t:LastRunTime", nsmgr)?.InnerText ?? "";
+                    var lastRes = taskNode.SelectSingleNode("t:Settings/t:ExecutionHistory/t:LastTaskResult", nsmgr)?.InnerText ?? "";
+
                     results.Add(new StartupItem
                     {
                         Name = Path.GetFileName(taskName),
                         Command = command,
+                        Description = taskDesc,
                         Location = LocationKind.ScheduledTask,
                         LocationDisplay = "Scheduled Task",
+                        Category = ItemCategory.Tasks,
                         IsEnabled = enabled,
                         IsTask = true,
                         TaskPath = taskName,
+                        LastTaskRun = lastRun,
+                        LastTaskResult = lastRes,
                     });
                 }
                 catch { }

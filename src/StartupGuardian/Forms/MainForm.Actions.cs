@@ -1,4 +1,3 @@
-using HectorBravo.StartupGuardian.Helpers;
 using HectorBravo.StartupGuardian.Models;
 using HectorBravo.StartupGuardian.Providers;
 
@@ -6,39 +5,41 @@ namespace HectorBravo.StartupGuardian.Forms;
 
 public sealed partial class MainForm
 {
-    private void RefreshItems()
+    private ContextMenuStrip BuildRowMenu()
     {
-        _lv.BeginUpdate();
-        _lv.Items.Clear();
-        _items.Clear();
-        foreach (var provider in _providers)
+        var m = new ContextMenuStrip();
+        m.Items.Add("Edit", null, (_, _) => EditSelected());
+        m.Items.Add("Enable", null, (_, _) => ToggleSelected(true));
+        m.Items.Add("Disable", null, (_, _) => ToggleSelected(false));
+        m.Items.Add("Run", null, (_, _) => RunSelected());
+        m.Items.Add("Check on VirusTotal", null, async (_, _) => await CheckVirusTotalRowAsync(ActiveView.SelectedItem!));
+        m.Items.Add("-");
+        m.Items.Add("Jump to image", null, (_, _) => JumpToImage(ActiveView.SelectedItem));
+        m.Items.Add("Delete", null, (_, _) => DeleteSelected());
+        m.Opening += (_, _) =>
         {
-            try { foreach (var item in provider.Scan()) { _items.Add(item); AddListViewItem(item); } }
-            catch { }
-        }
-        _lv.EndUpdate();
-        int enabled = _items.Count(x => x.IsEnabled);
-        ((ToolStripStatusLabel)_status.Items["lblStatus"]!).Text =
-            $"{_items.Count} items | {enabled} enabled | {_items.Count - enabled} disabled | Scanned {DateTime.Now:HH:mm:ss}";
+            var it = ActiveView.SelectedItem;
+            m.Items[0].Enabled = it != null && it.IsRegistry;
+            m.Items[3].Enabled = it != null && !it.FileNotFound && !string.IsNullOrEmpty(it.ImagePath);
+            m.Items[4].Enabled = it != null && it.Kind != PublisherKind.FileNotFound && !string.IsNullOrEmpty(it.FileHash);
+            m.Items[6].Enabled = it != null && !string.IsNullOrEmpty(it.ImagePath);
+        };
+        return m;
     }
 
-    private void AddListViewItem(StartupItem item)
+    private IStartupProvider? GetProvider(StartupItem item)
     {
-        var lvi = new ListViewItem(item.IsEnabled ? "Enabled" : "Disabled");
-        lvi.SubItems.Add(item.Name);
-        lvi.SubItems.Add(item.Command.Length > 120 ? item.Command[..120] + "..." : item.Command);
-        lvi.SubItems.Add(item.LocationDisplay);
-        var sig = (item.IsRegistry || item.IsFolder) ? SignatureHelper.Check(SignatureHelper.ExtractExePath(item.Command)) : "N/A";
-        lvi.SubItems.Add(sig);
-        lvi.ForeColor = item.IsEnabled ? Color.Black : Color.Gray;
-        lvi.Tag = item;
-        _lv.Items.Add(lvi);
+        if (item.IsRegistry) return _providers.OfType<RegistryProvider>().FirstOrDefault();
+        if (item.IsFolder) return _providers.OfType<StartupFolderProvider>().FirstOrDefault();
+        if (item.IsTask) return _providers.OfType<ScheduledTaskProvider>().FirstOrDefault();
+        if (item.IsService) return _providers.OfType<ServiceProvider>().FirstOrDefault();
+        return null;
     }
 
     private void ToggleSelected(bool enable)
     {
-        if (_lv.SelectedItems.Count == 0) return;
-        var item = (StartupItem)_lv.SelectedItems[0].Tag!;
+        var item = ActiveView.SelectedItem;
+        if (item == null) return;
         var provider = GetProvider(item);
         if (provider == null) return;
         try
@@ -52,34 +53,41 @@ public sealed partial class MainForm
 
     private void DeleteSelected()
     {
-        if (_lv.SelectedItems.Count == 0) return;
-        var item = (StartupItem)_lv.SelectedItems[0].Tag!;
-        var result = MessageBox.Show($"Delete '{item.Name}' from {item.LocationDisplay}?", "Delete", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
-        if (result != DialogResult.Yes) return;
+        var item = ActiveView.SelectedItem;
+        if (item == null) return;
+        var r = MessageBox.Show($"Delete '{item.Name}' from {item.LocationDisplay}?", "Delete",
+            MessageBoxButtons.YesNo, MessageBoxIcon.Question);
+        if (r != DialogResult.Yes) return;
         var provider = GetProvider(item);
         if (provider == null) return;
-        try { provider.Delete(item); _monitor.UpdateBaseline(); RefreshItems(); }
+        try
+        {
+            provider.Delete(item);
+            _state.Baseline.Remove(item.Key);
+            _monitor.UpdateBaseline();
+            RefreshItems();
+        }
         catch (Exception ex) { MessageBox.Show(ex.Message, "Error", MessageBoxButtons.OK, MessageBoxIcon.Warning); }
     }
 
-    private void ShowAddDialog()
+    private void RunSelected()
     {
-        using var dlg = new AddEditDialog();
-        if (dlg.ShowDialog(this) == DialogResult.OK)
+        var item = ActiveView.SelectedItem;
+        if (item == null) return;
+        try
         {
-            try
+            var file = !string.IsNullOrEmpty(item.ImagePath) && !item.FileNotFound ? item.ImagePath : item.Command;
+            var args = item.ImagePath == null ? "" : item.Arguments;
+            var workDir = System.IO.Path.GetDirectoryName(item.ImagePath) ?? "";
+            var psi = new System.Diagnostics.ProcessStartInfo
             {
-                var provider = dlg.SelectedLocation switch
-                {
-                    LocationKind.StartupFolderUser or LocationKind.StartupFolderCommon => (IStartupProvider)_providers.OfType<StartupFolderProvider>().First(),
-                    LocationKind.ScheduledTask or LocationKind.Service => _providers.OfType<ScheduledTaskProvider>().First(),
-                    _ => (IStartupProvider)_providers.OfType<RegistryProvider>().First(),
-                };
-                provider.Add(dlg.ItemName, dlg.ItemCommand, dlg.ItemComment, dlg.SelectedLocation);
-                _monitor.UpdateBaseline();
-                RefreshItems();
-            }
-            catch (Exception ex) { MessageBox.Show(ex.Message, "Add", MessageBoxButtons.OK, MessageBoxIcon.Error); }
+                FileName = file,
+                Arguments = args,
+                UseShellExecute = true,
+                WorkingDirectory = workDir,
+            };
+            System.Diagnostics.Process.Start(psi);
         }
+        catch (Exception ex) { MessageBox.Show(ex.Message, "Run", MessageBoxButtons.OK, MessageBoxIcon.Warning); }
     }
 }

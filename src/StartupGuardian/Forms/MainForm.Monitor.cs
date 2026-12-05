@@ -1,63 +1,55 @@
+using HectorBravo.StartupGuardian.Helpers;
 using HectorBravo.StartupGuardian.Models;
-using HectorBravo.StartupGuardian.Providers;
+using HectorBravo.StartupGuardian.Monitors;
 
 namespace HectorBravo.StartupGuardian.Forms;
 
 public sealed partial class MainForm
 {
-    private IStartupProvider? GetProvider(StartupItem item)
+    private void OnItemChanged(StartupItem item, MonitorChange kind)
     {
-        if (item.IsRegistry) return _providers.OfType<RegistryProvider>().FirstOrDefault();
-        if (item.IsFolder) return _providers.OfType<StartupFolderProvider>().FirstOrDefault();
-        if (item.IsTask) return _providers.OfType<ScheduledTaskProvider>().FirstOrDefault();
-        if (item.IsService) return _providers.OfType<ServiceProvider>().FirstOrDefault();
-        return null;
+        if (InvokeRequired) { BeginInvoke(() => ShowAlert(item, kind)); return; }
+        ShowAlert(item, kind);
     }
 
-    private void OpenFileLocation()
+    private void ShowAlert(StartupItem item, MonitorChange kind)
     {
-        if (_lv.SelectedItems.Count == 0) return;
-        var item = (StartupItem)_lv.SelectedItems[0].Tag!;
-        var path = Helpers.SignatureHelper.ExtractExePath(item.Command);
-        if (!string.IsNullOrEmpty(path) && File.Exists(path))
-            System.Diagnostics.Process.Start("explorer.exe", $"/select,\"{path}\"");
+        // Refresh enrichment (publisher/hash/icon) for the alert card.
+        try { PublisherHelper.Enrich(item); } catch { }
+        if (item.Category == ItemCategory.Apps) _appsView.SetItems(BuildLiveApps());
+        _alerts.Enqueue(this, item, kind);
     }
 
-    private void OnNewItemDetected(StartupItem item)
+    /// <summary>Re-scan apps for the live list after a change (keeps the visible tab fresh).</summary>
+    private List<StartupItem> BuildLiveApps()
     {
-        if (InvokeRequired) { BeginInvoke(() => ShowAlert(item)); return; }
-        ShowAlert(item);
+        var apps = ScanCategory(ItemCategory.Apps);
+        ApplyLastChanges(apps);
+        ApplyVtCache(apps);
+        return apps;
     }
 
-    private void ShowAlert(StartupItem item)
+    private void OnAlertResolved(object? sender, AlertDecision e)
     {
-        using var alert = new AlertForm(item);
-        var result = alert.ShowDialog(this);
-        switch (result)
+        var provider = GetProvider(e.Item);
+        switch (e.Action)
         {
-            case DialogResult.Yes: _monitor.UpdateBaseline(); RefreshItems(); break;
-            case DialogResult.No:
-                try { GetProvider(item)?.Disable(item); } catch { }
-                _monitor.UpdateBaseline(); RefreshItems(); break;
-            case DialogResult.Abort:
-                try { GetProvider(item)?.Delete(item); } catch { }
-                _monitor.UpdateBaseline(); RefreshItems(); break;
+            case AlertAction.Disable:
+                try { provider?.Disable(e.Item); } catch { }
+                break;
+            case AlertAction.Reenable:
+                try { provider?.Enable(e.Item); } catch { }
+                break;
+            case AlertAction.Delete:
+                try { provider?.Delete(e.Item); } catch { }
+                _state.Baseline.Remove(e.Item.Key);
+                break;
+            case AlertAction.Allow:
+            case AlertAction.Dismiss:
+            default:
+                break;
         }
-    }
-
-    private async void CheckForUpdate()
-    {
-        try
-        {
-            var info = await _updateSvc.CheckAsync();
-            if (info != null)
-            {
-                var r = MessageBox.Show($"New version available: {info.Tag}\n\nUpdate now?",
-                    "Startup Guardian Update", MessageBoxButtons.YesNo, MessageBoxIcon.Information);
-                if (r == DialogResult.Yes)
-                    await _updateSvc.DownloadAndApplyAsync(info);
-            }
-        }
-        catch { }
+        _monitor.UpdateBaseline();
+        RefreshItems();
     }
 }

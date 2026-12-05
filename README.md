@@ -2,29 +2,47 @@
 
 A native Windows utility that combines **startup management** (like Startup Manager) with **real-time monitoring** (like SterJo Startup Patrol) — without the memory leaks.
 
-![Screenshot](screenshot.png)
+## Tabs
+
+### Startup Apps
+![Startup Apps](screenshot_apps.png)
+
+### Services
+![Services](screenshot_services.png)
+
+### Scheduled Tasks
+![Scheduled Tasks](screenshot_tasks.png)
 
 ## Features
 
-- **Monitors 13+ startup locations** in real time:
-  - Registry Run/RunOnce (HKCU, HKLM, WOW6432Node)
-  - Startup Folders (User, Common)
-  - Winlogon (Userinit, Shell)
-  - AppInit_DLLs
-  - Scheduled Tasks (with logon/boot triggers)
-  - Windows Services (Auto-start)
+- **Three tabs** (Startup Apps, Services, Scheduled Tasks), each with its own
+  visible columns + column order, persisted between runs.
+- **Autoruns-style row colors**:
+  - **Blue** — verified **Microsoft** publisher
+  - **Green** — verified **non-Microsoft** publisher
+  - **Red** — **not verified** (image exists, no valid signature)
+  - **Yellow** — **image file not found** (Image Path shows `File not found: <path>`)
+- **Process icons** prefix the Title column; **Publisher** column replaces the old
+  signature column; **Image Path** is split from **Arguments**.
+- **Last change detected** column — persisted in `%APPDATA%\StartupGuardian\state.json`,
+  updates automatically when an item's command or file hash changes.
+- **VirusTotal** column — checks each image by SHA256 (score resets when the file
+  changes). Requires an API key set in **Settings**; off until then.
+- **Real-time alert cards** (no sound) stack at the bottom-right when a new startup
+  item is detected; each is resolved independently with **Allow / Disable / Delete**.
+- **Edit** any registry entry (double-click or the Edit button) with separate
+  **Command** and **Parameters** fields; **Browse…** for the image path.
+- **Search box** filters across every column (name, command, publisher, path, …).
+- **Jump to image** (right-click) opens Explorer at the image location.
+- **Close to tray** hides the taskbar entry but keeps monitoring.
+- **Auto-update** via GitHub Releases (one-click), same pattern as nvidia_app/gadgets.
 
-- **Instant alert popup** when a new startup item is detected (same UX as Startup Patrol)
-  - Shows section, name, value, digital signature status
-  - One-click: **Allow** / **Disable** / **Delete**
+## Monitored locations (Startup Apps tab)
 
-- **Full startup manager** (same as Startup Manager):
-  - List all items with Status, Title, Command, Location, Signature
-  - Enable/Disable (uses `!` prefix convention — reversible)
-  - Delete permanently
-  - Add new items with Location selector
-
-- **Auto-update**: checks GitHub Releases on startup, offers one-click update
+- Registry `Run` / `RunOnce` (HKCU, HKLM, WOW6432Node)
+- Startup Folders (User, Common)
+- `Winlogon\Userinit` and `Winlogon\Shell`
+- `AppInit_DLLs`
 
 ## How Disable Works
 

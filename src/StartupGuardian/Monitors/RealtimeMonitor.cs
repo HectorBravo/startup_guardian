@@ -3,20 +3,24 @@ using HectorBravo.StartupGuardian.Providers;
 
 namespace HectorBravo.StartupGuardian.Monitors;
 
+/// <summary>Kind of startup change the monitor detected.</summary>
+public enum MonitorChange { New, Enabled, Disabled }
+
 /// <summary>
-/// Periodically rescans all startup locations and fires an event when new items appear.
-/// Uses a System.Threading.Timer with proper disposal — no handle leaks.
+/// Periodically rescans all startup locations and raises an event when an item appears
+/// (New) or flips between enabled/disabled. Uses a System.Threading.Timer with proper
+/// disposal (no handle leaks) and a Key -> IsEnabled baseline.
 /// </summary>
 public sealed class RealtimeMonitor : IDisposable
 {
     private readonly System.Threading.Timer _timer;
-    private HashSet<string> _baseline = new();
+    private Dictionary<string, bool> _baseline = new(StringComparer.OrdinalIgnoreCase);
     private readonly List<IStartupProvider> _providers;
     private readonly object _lock = new();
     private bool _disposed;
 
-    /// <summary>Fired on the thread pool when a new startup item is detected.</summary>
-    public event Action<StartupItem>? NewItemDetected;
+    /// <summary>Raised on the thread pool when a new/enabled/disabled item is detected.</summary>
+    public event Action<StartupItem, MonitorChange>? ItemChanged;
 
     public bool IsRunning { get; private set; }
 
@@ -36,34 +40,19 @@ public sealed class RealtimeMonitor : IDisposable
         }
     }
 
-    public void Stop()
-    {
-        lock (_lock)
-        {
-            IsRunning = false;
-            _timer.Change(Timeout.Infinite, Timeout.Infinite);
-        }
-    }
+    public void Stop() { lock (_lock) { IsRunning = false; _timer.Change(Timeout.Infinite, Timeout.Infinite); } }
 
-    /// <summary>Update the baseline after user explicitly allows a change.</summary>
-    public void UpdateBaseline()
-    {
-        lock (_lock) { _baseline = BuildSnapshot(); }
-    }
+    public void UpdateBaseline() { lock (_lock) { _baseline = BuildSnapshot(); } }
 
-    private HashSet<string> BuildSnapshot()
+    private Dictionary<string, bool> BuildSnapshot()
     {
-        var set = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var map = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
         foreach (var provider in _providers)
         {
-            try
-            {
-                foreach (var item in provider.Scan())
-                    set.Add(item.Key);
-            }
+            try { foreach (var item in provider.Scan()) map[item.Key] = item.IsEnabled; }
             catch { }
         }
-        return set;
+        return map;
     }
 
     private void ScanCallback(object? state)
@@ -71,8 +60,8 @@ public sealed class RealtimeMonitor : IDisposable
         if (_disposed) return;
         try
         {
-            var current = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            var newItems = new List<StartupItem>();
+            var current = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
+            var changes = new List<(StartupItem item, MonitorChange kind)>();
 
             foreach (var provider in _providers)
             {
@@ -80,24 +69,27 @@ public sealed class RealtimeMonitor : IDisposable
                 {
                     foreach (var item in provider.Scan())
                     {
-                        current.Add(item.Key);
-                        if (!_baseline.Contains(item.Key))
-                            newItems.Add(item);
+                        current[item.Key] = item.IsEnabled;
+                        lock (_lock)
+                        {
+                            if (!_baseline.ContainsKey(item.Key))
+                                changes.Add((item, MonitorChange.New));
+                            else if (_baseline[item.Key] != item.IsEnabled)
+                                changes.Add((item, item.IsEnabled ? MonitorChange.Enabled : MonitorChange.Disabled));
+                        }
                     }
                 }
                 catch { }
             }
 
-            if (newItems.Count == 0) return;
+            if (changes.Count == 0) return;
 
             lock (_lock)
-            {
-                foreach (var item in newItems)
-                    _baseline.Add(item.Key); // don't re-alert
-            }
+                foreach (var (item, _) in changes)
+                    _baseline[item.Key] = item.IsEnabled;
 
-            foreach (var item in newItems)
-                NewItemDetected?.Invoke(item);
+            foreach (var (item, kind) in changes)
+                ItemChanged?.Invoke(item, kind);
         }
         catch { }
     }

@@ -1,0 +1,110 @@
+using System.Text.Json;
+using HectorBravo.StartupGuardian.Models;
+
+namespace HectorBravo.StartupGuardian.State;
+
+/// <summary>
+/// Persists app state to %APPDATA%\StartupGuardian\state.json:
+/// per-tab column layout (visible + order + width), search text, last-change
+/// timestamps, scan baseline (for change detection), VT cache, and the VT API key.
+/// All mutations go through Save() (debounced) — never leaks handles.
+/// </summary>
+public sealed class AppState
+{
+    private static readonly string Dir = Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "StartupGuardian");
+    private static readonly string FilePath = Path.Combine(Dir, "state.json");
+    private static readonly object IoLock = new();
+
+    public string VtApiKey { get; set; } = "";
+    public bool StartMinimized { get; set; } = true;
+    public Dictionary<string, List<ColumnDef>> Columns { get; set; } = new();
+    public Dictionary<string, string> Search { get; set; } = new();
+    public Dictionary<string, string> LastChange { get; set; } = new(); // itemKey -> ISO8601
+    public Dictionary<string, string> Baseline { get; set; } = new();    // itemKey -> changeSig
+    public Dictionary<string, VtEntry> Vt { get; set; } = new();         // sha256 -> result
+    public Dictionary<string, string> Hashes { get; set; } = new();       // itemKey -> sha256 (last seen)
+
+    public sealed class VtEntry
+    {
+        public string Score { get; set; } = "";
+        public string CheckedAt { get; set; } = "";
+    }
+
+    private static readonly JsonSerializerOptions Opts = new()
+    {
+        WriteIndented = true,
+        PropertyNameCaseInsensitive = true,
+        Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+    };
+
+    public static AppState Load()
+    {
+        try
+        {
+            lock (IoLock)
+            {
+                if (File.Exists(FilePath))
+                {
+                    var json = File.ReadAllText(FilePath);
+                    var st = JsonSerializer.Deserialize<AppState>(json, Opts);
+                    if (st != null) return st;
+                }
+            }
+        }
+        catch { /* corrupt/unreadable — start fresh */ }
+        return new AppState();
+    }
+
+    public void Save()
+    {
+        try
+        {
+            lock (IoLock)
+            {
+                Directory.CreateDirectory(Dir);
+                var json = JsonSerializer.Serialize(this, Opts);
+                File.WriteAllText(FilePath, json);
+            }
+        }
+        catch { /* best effort */ }
+    }
+
+    /// <summary>Column sets per tab. Reconciles persisted columns with defaults: drops removed
+    /// ids (e.g. comment), applies canonical headers (e.g. Parameters), follows the default
+    /// AutoWidth, preserves the user's order, and appends any new default columns.</summary>
+    public List<ColumnDef> GetColumns(string tabKey, IEnumerable<ColumnDef> defaults)
+    {
+        var defList = defaults.ToList();
+        var defById = defList.ToDictionary(d => d.Id);
+
+        if (!Columns.TryGetValue(tabKey, out var cols) || cols.Count == 0)
+        {
+            cols = defList.Select(Clone).ToList();
+            Columns[tabKey] = cols;
+            return cols;
+        }
+
+        var reconciled = new List<ColumnDef>();
+        foreach (var c in cols)
+        {
+            if (!defById.TryGetValue(c.Id, out var def)) continue; // removed column
+            c.Header = def.Header;        // canonical header
+            c.AutoWidth = def.AutoWidth;  // follow default
+            reconciled.Add(c);
+        }
+
+        var present = reconciled.Select(c => c.Id).ToHashSet();
+        foreach (var d in defList)
+            if (!present.Contains(d.Id)) reconciled.Add(Clone(d));
+
+        Columns[tabKey] = reconciled;
+        return reconciled;
+    }
+
+    private static ColumnDef Clone(ColumnDef d) =>
+        new() { Id = d.Id, Header = d.Header, Width = d.Width, Visible = d.Visible, AutoWidth = d.AutoWidth };
+
+    public string GetSearch(string tabKey) => Search.TryGetValue(tabKey, out var s) ? s : "";
+    public void SetSearch(string tabKey, string value) => Search[tabKey] = value;
+}
