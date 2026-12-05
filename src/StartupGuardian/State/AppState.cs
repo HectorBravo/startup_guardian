@@ -30,6 +30,8 @@ public sealed class AppState
     public Dictionary<string, string> Hashes { get; set; } = new();       // itemKey -> sha256 (last seen)
     /// <summary>Whitelisted task/service keys: change alerts are suppressed (task j).</summary>
     public Dictionary<string, string> Whitelisted { get; set; } = new();  // itemKey -> ISO when whitelisted
+    /// <summary>Services-tab filter: hide services whose verified publisher is Microsoft (m2).</summary>
+    public bool HideMsServices { get; set; }
     /// <summary>Newest-first log of user actions taken on alerts, with enough data to Undo (task i).</summary>
     public List<HistoryEntry> History { get; set; } = new();
 
@@ -44,6 +46,8 @@ public sealed class AppState
         public LocationKind LocationKind { get; set; }
         public bool IsRegistry { get; set; }
         public bool IsFolder { get; set; }
+        /// <summary>(v) True when the item was whitelisted at the time of the action.</summary>
+        public bool Whitelisted { get; set; }
     }
 
     public sealed class VtEntry

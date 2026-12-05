@@ -23,6 +23,13 @@ public sealed class StartupFolderProvider : IStartupProvider
             foreach (var file in Directory.GetFiles(folder))
             {
                 var fileName = Path.GetFileName(file);
+                // (f) Shell bookkeeping files are not startup items — listing them
+                // produced bogus "Programa de descargas..." entries pointing at
+                // desktop.ini (a hidden/system file that does exist).
+                if (fileName.Equals("desktop.ini", StringComparison.OrdinalIgnoreCase) ||
+                    fileName.Equals("Thumbs.db", StringComparison.OrdinalIgnoreCase) ||
+                    fileName.Equals("favicon.ico", StringComparison.OrdinalIgnoreCase))
+                    continue;
                 bool isDisabled = fileName.StartsWith("!", StringComparison.Ordinal);
                 var displayName = isDisabled ? fileName[1..] : fileName;
 

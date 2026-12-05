@@ -99,6 +99,7 @@ public sealed partial class MainForm
             LocationKind = item.Location,
             IsRegistry = item.IsRegistry,
             IsFolder = item.IsFolder,
+            Whitelisted = action == "Whitelist" || _state.Whitelisted.ContainsKey(item.Key), // task v
         });
         while (_state.History.Count > 500) _state.History.RemoveAt(_state.History.Count - 1);
         _state.Save();

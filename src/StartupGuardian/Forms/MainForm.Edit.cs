@@ -13,9 +13,11 @@ public sealed partial class MainForm
 
     private void EditItem(StartupItem item)
     {
+        // (p) double-clicking a service opens the pserv-style properties editor.
+        if (item.IsService) { ShowServiceProperties(item); return; }
         if (!item.IsRegistry)
         {
-            MessageBox.Show("Editing is supported for registry startup entries.", "Edit",
+            MessageBox.Show("Editing is supported for registry startup entries and services.", "Edit",
                 MessageBoxButtons.OK, MessageBoxIcon.Information);
             return;
         }

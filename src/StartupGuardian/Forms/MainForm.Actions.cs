@@ -16,6 +16,34 @@ public sealed partial class MainForm
         m.Items.Add("-");
         var miJumpImage = m.Items.Add("Jump to image", null, (_, _) => JumpToImage(ActiveView.SelectedItem));
         var miGoogle = m.Items.Add("Search image on Google", null, (_, _) => SearchImageOnGoogle(ActiveView.SelectedItem));
+        // (h) copy the exact cell under the right-click to the clipboard.
+        var miCopy = m.Items.Add("Copy cell value", null, (_, _) =>
+        {
+            var v = ActiveView.LastRightClickCellValue;
+            if (!string.IsNullOrEmpty(v)) try { Clipboard.SetText(v); } catch { }
+        });
+        // (i) jump to the item's registry entry (or a service's Services key).
+        var miReg = m.Items.Add("Open in Registry Editor", null, (_, _) => OpenInRegedit(ActiveView.SelectedItem));
+        if (tabKey == "services")
+        {
+            // (p) pserv-style service control.
+            m.Items.Add("-");
+            m.Items.Add("Start the service", null, (_, _) => ServiceAction(ActiveView.SelectedItem, (sp, it) => sp.Start(it), "Start"));
+            m.Items.Add("Stop the service", null, (_, _) => ServiceAction(ActiveView.SelectedItem, (sp, it) => sp.Stop(it), "Stop"));
+            m.Items.Add("Restart the service", null, (_, _) => ServiceAction(ActiveView.SelectedItem, (sp, it) => sp.Restart(it), "Restart"));
+            m.Items.Add("Pause the service", null, (_, _) => ServiceAction(ActiveView.SelectedItem, (sp, it) => sp.Pause(it), "Pause"));
+            m.Items.Add("Continue the service", null, (_, _) => ServiceAction(ActiveView.SelectedItem, (sp, it) => sp.Continue(it), "Continue"));
+            m.Items.Add("-");
+            foreach (var (label, kind) in new[] { ("Startup: Automatic", "auto"), ("Startup: Manual", "manual"), ("Startup: Disabled", "disabled") })
+            {
+                var k = kind;
+                m.Items.Add(label, null, (_, _) => ServiceAction(ActiveView.SelectedItem, (sp, it) => sp.SetStartType(it, k), "Startup type"));
+            }
+            m.Items.Add("-");
+            m.Items.Add("Explorer: installation path", null, (_, _) => JumpToImage(ActiveView.SelectedItem));
+            m.Items.Add("CMD: installation path", null, (_, _) => CmdInInstallPath(ActiveView.SelectedItem));
+            m.Items.Add("Properties", null, (_, _) => ShowServiceProperties(ActiveView.SelectedItem));
+        }
         ToolStripMenuItem? miJumpTask = null;
         ToolStripMenuItem? miWhitelist = null;
         if (tabKey == "tasks")
@@ -42,6 +70,8 @@ public sealed partial class MainForm
             miJumpImage.Enabled = it != null && !string.IsNullOrEmpty(it.ImagePath)
                 && (!it.IsTask || File.Exists(it.ImagePath));
             miGoogle.Enabled = it != null;
+            miCopy.Enabled = !string.IsNullOrEmpty(ActiveView.LastRightClickCellValue);
+            miReg.Enabled = it != null && (it.IsRegistry || (it.IsService && it.ServiceName != null));
             if (miJumpTask != null)
                 miJumpTask.Enabled = it != null && it.IsTask && !string.IsNullOrEmpty(it.TaskPath);
             if (miWhitelist != null)
@@ -51,6 +81,67 @@ public sealed partial class MainForm
             }
         };
         return m;
+    }
+
+    /// <summary>(p) Run a service control (Start/Stop/Restart/…) off the UI thread,
+    /// surface sc.exe errors, then refresh the services tab.</summary>
+    private void ServiceAction(StartupItem? it, Action<ServiceProvider, StartupItem> act, string label)
+    {
+        if (it == null || !it.IsService) return;
+        var sp = _providers.OfType<ServiceProvider>().First();
+        Task.Run(() =>
+        {
+            try { act(sp, it); }
+            catch (Exception ex)
+            {
+                try { BeginInvoke(() => MessageBox.Show(ex.Message, label, MessageBoxButtons.OK, MessageBoxIcon.Warning)); } catch { }
+            }
+            try { BeginInvoke(() => { _monitor.UpdateBaseline(); _loadedAsync.Add("services"); LoadTabAsync(_servicesView); }); } catch { }
+        });
+    }
+
+    /// <summary>(i) Open regedit with the item's key selected. Services jump to their
+    /// HKLM\SYSTEM\CurrentControlSet\Services\<name> key.</summary>
+    private void OpenInRegedit(StartupItem? item)
+    {
+        if (item == null) return;
+        var key = item.IsService && item.ServiceName != null
+            ? @"HKLM\SYSTEM\CurrentControlSet\Services\" + item.ServiceName
+            : item.RegistryPath;
+        if (string.IsNullOrEmpty(key)) return;
+        try
+        {
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(
+                "regedit.exe", "/select \"" + key + "\"") { UseShellExecute = true });
+        }
+        catch (Exception ex) { MessageBox.Show(ex.Message, "Registry Editor", MessageBoxButtons.OK, MessageBoxIcon.Warning); }
+    }
+
+    /// <summary>(p) cmd.exe starting in the service image's folder.</summary>
+    private void CmdInInstallPath(StartupItem? item)
+    {
+        if (item == null || string.IsNullOrEmpty(item.ImagePath)) return;
+        var dir = Path.GetDirectoryName(item.ImagePath);
+        if (string.IsNullOrEmpty(dir) || !Directory.Exists(dir))
+        {
+            MessageBox.Show("Installation path does not exist:\n" + item.ImagePath, "CMD", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
+        try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("cmd.exe", "/k cd /d \"" + dir + "\"") { UseShellExecute = true, WorkingDirectory = dir }); }
+        catch (Exception ex) { MessageBox.Show(ex.Message, "CMD", MessageBoxButtons.OK, MessageBoxIcon.Warning); }
+    }
+
+    /// <summary>(p) pserv-style service editor; reloads the tab after changes.</summary>
+    private void ShowServiceProperties(StartupItem? item)
+    {
+        if (item == null || !item.IsService) return;
+        using var dlg = new ServicePropertiesDialog(item);
+        if (dlg.ShowDialog(this) == DialogResult.OK)
+        {
+            _monitor.UpdateBaseline();
+            _loadedAsync.Add("services");
+            LoadTabAsync(_servicesView);
+        }
     }
 
     /// <summary>Toggle whitelist state for a task/service: whitelisted items never

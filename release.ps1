@@ -31,23 +31,26 @@ foreach ($f in @("$buildOut\StartupGuardian.dll", "$buildOut\StartupGuardian.exe
     if (Test-Path $f) { (Get-Item $f).LastWriteTime = Get-Date }
 }
 
-# --- 2) Copy the runnable set into repo bin\. ---
-Write-Host "Copying runnable set to $repoBin" -ForegroundColor Cyan
+# --- 2) Publish a SINGLE framework-dependent exe into repo bin\ (gadgets-style:
+# just the executable). PublishSingleFile bundles every dependency into the apphost. ---
+Write-Host "Publishing single-file exe to $repoBin" -ForegroundColor Cyan
 if (-not (Test-Path $repoBin)) { New-Item -ItemType Directory -Path $repoBin | Out-Null }
-# Clear stale runtime artifacts first so a removed dependency (e.g. the former
-# System.ServiceProcess.ServiceController) doesn't linger and bloat the release.
-Get-ChildItem $repoBin -File |
+# Clear stale runtime artifacts so nothing lingers from earlier layouts.
+Get-ChildItem $repoBin -File -ErrorAction SilentlyContinue |
     Where-Object { $_.Extension -in @('.exe', '.dll', '.json') } |
     Remove-Item -Force
-# Copy EVERY runtime artifact (exe + dll + json). A fixed file list is unsafe:
-# NuGet dependencies pull in transitive assemblies that must sit next to the
-# app or loading fails.
-$runtimeFiles = Get-ChildItem $buildOut -File |
-    Where-Object { $_.Extension -in @('.exe', '.dll', '.json') }
-foreach ($f in $runtimeFiles) {
-    Copy-Item $f.FullName -Destination (Join-Path $repoBin $f.Name) -Force
+if (Test-Path (Join-Path $repoBin 'StartupGuardian')) {
+    Remove-Item (Join-Path $repoBin 'StartupGuardian') -Recurse -Force
 }
-Write-Host "[ok] repo bin now contains $(@((Get-ChildItem $repoBin).Name) -join ', ')" -ForegroundColor Green
+$pubTmp = Join-Path $env:TEMP "sg-publish-$Stamp"
+if (Test-Path $pubTmp) { Remove-Item $pubTmp -Recurse -Force }
+dotnet publish $proj -c Release -r win-x64 --self-contained false -p:PublishSingleFile=true `
+    -p:IncludeNativeLibrariesForSelfExtract=true -o $pubTmp --nologo
+if ($LASTEXITCODE -ne 0) { throw 'publish FAILED' }
+$singleExe = Join-Path $pubTmp 'StartupGuardian.exe'
+if (-not (Test-Path $singleExe)) { throw 'single-file exe not produced' }
+Copy-Item $singleExe -Destination (Join-Path $repoBin 'StartupGuardian.exe') -Force
+Write-Host "[ok] $repoBin\StartupGuardian.exe ($([math]::Round((Get-Item (Join-Path $repoBin 'StartupGuardian.exe')).Length/1MB,1)) MB)" -ForegroundColor Green
 
 if ($BuildOnly) { Write-Host 'Build-only mode: skipping release.' -ForegroundColor Yellow; exit 0 }
 

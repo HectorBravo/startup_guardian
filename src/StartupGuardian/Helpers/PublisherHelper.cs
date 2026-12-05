@@ -16,6 +16,12 @@ public static partial class PublisherHelper
     public static void Enrich(StartupItem item)
     {
         var (image, args, needsQuotes) = SplitCommand(item.Command);
+        // (j) .lnk links: verify/measure the TARGET file, not the link container.
+        if (image.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase))
+        {
+            var target = LnkHelper.GetTarget(image);
+            if (!string.IsNullOrEmpty(target)) image = target!;
+        }
         item.ImagePath = image;
         item.Arguments = args;
         item.NeedsQuotes = needsQuotes;

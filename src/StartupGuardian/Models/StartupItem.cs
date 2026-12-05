@@ -83,6 +83,8 @@ public sealed class StartupItem
     /// <summary>Service start mode: 'Automatic', 'Manual', 'Disabled', 'Automatic Delayed Start',
     /// 'Boot Start' or 'System Start'. Empty for tasks and registry items.</summary>
     public string StartMode { get; set; } = "";
+    /// <summary>Account the service logs on as (services tab only).</summary>
+    public string LogOnUser { get; set; } = "";
     /// <summary>True when the referenced image file does not exist.</summary>
     public bool FileNotFound { get; set; }
     /// <summary>True when the image path contains spaces but the command left it unquoted (fix candidate).</summary>
@@ -101,18 +103,28 @@ public sealed class StartupItem
     /// <summary>Last task result (Scheduled Tasks tab).</summary>
     public string LastTaskResult { get; set; } = "";
 
-    /// <summary>Unique key for change detection. The registry '!' disable-prefix is
-    /// stripped so enable/disable flips keep the SAME key (otherwise a disabled item
-    /// looks like a brand-new one and the monitor never reports Enabled/Disabled).</summary>
+    /// <summary>Unique key for change detection. The '!' disable-prefix (registry values and
+    /// startup-folder files) is stripped so enable/disable flips keep the SAME key (otherwise
+    /// a disabled item looks like a brand-new one and the monitor never reports them).</summary>
     public string Key => IsRegistry
         ? $"REG|{RegistryPath}|{ValueName?.TrimStart('!')}"
         : IsFolder
-            ? $"FOLD|{FilePath}"
+            ? $"FOLD|{StripBang(FilePath)}"
             : IsTask
                 ? $"TASK|{TaskPath}"
                 : $"SVC|{ServiceName}";
 
-    /// <summary>Signature used to detect that an item's definition changed.</summary>
-    public string ChangeSig => $"{Command}|{(!string.IsNullOrEmpty(FileHash) ? FileHash : "")}";
+    private static string? StripBang(string? path)
+    {
+        if (string.IsNullOrEmpty(path)) return path;
+        var name = Path.GetFileName(path);
+        if (name.Length == 0 || name[0] != '!') return path;
+        return path[..(path.Length - name.Length)] + name[1..];
+    }
+
+    /// <summary>Signature used to detect that an item's definition changed. The enabled
+    /// state is part of it so a Task-Manager-style disable (StartupApproved) — where the
+    /// command string itself never changes — still raises an alert (b/s).</summary>
+    public string ChangeSig => $"{(IsEnabled ? "E" : "D")}|{Command}|{(!string.IsNullOrEmpty(FileHash) ? FileHash : "")}";
 }
 

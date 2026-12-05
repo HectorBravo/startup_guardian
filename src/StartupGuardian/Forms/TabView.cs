@@ -66,12 +66,17 @@ public sealed class TabView
             AllowColumnReorder = true, // header drag-and-drop reorder (task h)
         };
         Lv = _list;
+        // Owner-draw (DrawSubItem) needs the image list attached to the control; without
+        // it the title icons never render (g).
+        Lv.SmallImageList = _images;
         _icons = new IconHelper(_images);
         _list.HeaderRightClicked += ShowColumnMenu;
         _list.DoubleClick += (_, _) => { var it = SelectedItem; if (it != null) EditRequested?.Invoke(it); };
         _list.DrawColumnHeader += OnDrawColumnHeader;
         _list.ColumnClick += OnHeaderClicked;
-        _list.DrawItem += (_, e) => { e.DrawDefault = true; };
+        // IMPORTANT: do NOT subscribe DrawItem here. In Details+OwnerDraw mode a
+        // DrawItem handler (even with DrawDefault=true) makes the control render
+        // whole rows itself and suppresses every DrawSubItem event.
         _list.DrawSubItem += OnDrawSubItem;
         _list.MouseMove += OnMouseMove;
         _list.MouseDown += OnMouseDown;
@@ -188,17 +193,19 @@ public sealed class TabView
         }
     }
 
-    /// <summary>Autoruns row color by publisher state (needs-quotes orange takes priority).</summary>
-    public static Color RowColor(StartupItem it) => it.NeedsQuotes
-        ? Color.FromArgb(255, 224, 178) // orange: image path should be quoted
-        : it.Kind switch
-        {
-            PublisherKind.FileNotFound => Color.FromArgb(255, 244, 204), // yellow
-            PublisherKind.NotVerified => Color.FromArgb(255, 220, 220),  // red/salmon
-            PublisherKind.Microsoft => Color.FromArgb(220, 233, 255),    // blue
-            PublisherKind.Other => Color.FromArgb(223, 245, 223),        // green
-            _ => it.IsEnabled ? Color.White : Color.FromArgb(238, 238, 238),
-        };
+    /// <summary>
+    /// Autoruns row color by publisher state, in priority order (task d):
+    /// File not found > Not verified > Needs quotes > Microsoft > Verified.
+    /// </summary>
+    public static Color RowColor(StartupItem it) => it.Kind switch
+    {
+        PublisherKind.FileNotFound => Color.FromArgb(255, 244, 204), // yellow
+        PublisherKind.NotVerified => Color.FromArgb(255, 220, 220),  // red/salmon
+        _ when it.NeedsQuotes => Color.FromArgb(255, 224, 178),      // orange
+        PublisherKind.Microsoft => Color.FromArgb(220, 233, 255),    // blue
+        PublisherKind.Other => Color.FromArgb(223, 245, 223),        // green
+        _ => it.IsEnabled ? Color.White : Color.FromArgb(238, 238, 238),
+    };
 
     private static string Cell(StartupItem it, string id) => id switch
     {
@@ -215,6 +222,8 @@ public sealed class TabView
         "lastchange" => it.LastChange?.ToString("yyyy-MM-dd HH:mm") ?? "",
         "virus" => it.VtScore,
         "whitelist" => it.Whitelisted ? "Yes" : "",
+        "startmode" => it.StartMode,
+        "user" => it.LogOnUser,
         "service" => it.ServiceName ?? "",
         "taskpath" => it.TaskPath ?? "",
         "lastrun" => FormatTime(it.LastTaskRun),
@@ -282,29 +291,49 @@ public sealed class TabView
         if (IsOverVtLink(e.Location))
         {
             Lv.Cursor = Cursors.Hand;
-            _hoverTip.SetToolTip(Lv, "Opens VirusTotal in your external browser to verify this file hash");
+            SetHoverTip("Opens VirusTotal in your external browser to verify this file hash");
             return;
         }
         Lv.Cursor = Cursors.Default;
         var it = Lv.HitTest(e.Location).Item?.Tag as StartupItem;
-        // The color legend was removed (task d): explain the hovered row's color here.
+        // The color legend was removed: explain the hovered row's color here (a/d).
+        // The tooltip is only re-set when the TEXT changes — re-calling SetToolTip on
+        // every mouse move re-arms the initial delay and the tip never appears (a).
         string? tip = it switch
         {
             null => null,
-            _ when it.NeedsQuotes => "Image path contains spaces but is NOT quoted in the command. Edit the entry and wrap the path in quotation marks.",
             _ when it.Kind == PublisherKind.FileNotFound => "File not found: the referenced image file no longer exists on disk.",
             _ when it.Kind == PublisherKind.NotVerified => "Not verified: the publisher signature could not be verified. Review before enabling.",
-            _ when it.Kind == PublisherKind.Microsoft => "Microsoft: publisher signature verified as Microsoft.",
-            _ when it.Kind == PublisherKind.Other => "Verified: valid digital signature from a verified third-party publisher.",
+            _ when it.NeedsQuotes => "Needs quotes: image path contains spaces but is NOT quoted in the command. Edit the entry and wrap the path in quotation marks.",
+            _ when it.Kind == PublisherKind.Microsoft => "Signed by Microsoft: publisher signature verified as Microsoft.",
+            _ when it.Kind == PublisherKind.Other => "Signed: valid digital signature from a verified third-party publisher.",
             _ => null,
         };
         if (it?.Whitelisted == true)
             tip = (tip == null ? "" : tip + " ") + "Whitelisted: change alerts for this item are suppressed.";
-        _hoverTip.SetToolTip(Lv, tip);
+        SetHoverTip(tip);
     }
+
+    private string? _lastTipText;
+    private void SetHoverTip(string? text)
+    {
+        if (string.Equals(text ?? "", _lastTipText ?? "", StringComparison.Ordinal)) return; // keep the pending show-timer
+        _lastTipText = text;
+        _hoverTip.SetToolTip(Lv, string.IsNullOrEmpty(text) ? null : text);
+    }
+
+    /// <summary>Value of the sub-item under the last right-click (h: "Copy cell value").</summary>
+    public string? LastRightClickCellValue { get; private set; }
 
     private void OnMouseDown(object? sender, MouseEventArgs e)
     {
+        if (e.Button == MouseButtons.Right)
+        {
+            // (h) remember the exact cell under the cursor for Copy cell value.
+            var info = Lv.HitTest(e.Location);
+            LastRightClickCellValue = info.Item != null ? info.SubItem?.Text : null;
+            return;
+        }
         if (e.Button != MouseButtons.Left) return;
         if (IsOverStatusCell(e.Location, out var sItem))
         {
@@ -507,17 +536,27 @@ public sealed class TabView
 
     // ---- Owner-drawn cells: status checkbox + title icon (tasks c, d) ----
 
-    /// <summary>Status cell: the NATIVE Windows checkbox (ControlPaint/ButtonState) —
-    /// checked blue tick when enabled, empty when disabled. Clicking it toggles.</summary>
+    /// <summary>Status cell (e): a real ON/OFF toggle icon — green pill with the knob
+    /// right when enabled, grey pill with the knob left when disabled. Clicking toggles.</summary>
     private void DrawStatusCell(DrawListViewSubItemEventArgs e)
     {
         e.DrawDefault = false;
         e.DrawBackground();
         var it = e.Item.Tag as StartupItem;
         if (it == null) return;
-        const int side = 13;
-        var r = new Rectangle(e.Bounds.Left + 6, e.Bounds.Top + (e.Bounds.Height - side) / 2, side, side);
-        ControlPaint.DrawCheckBox(e.Graphics, r, it.IsEnabled ? ButtonState.Checked : ButtonState.Normal);
+        var g = e.Graphics;
+        const int w = 28, h = 15;
+        var r = new Rectangle(e.Bounds.Left + 8, e.Bounds.Top + (e.Bounds.Height - h) / 2, w, h);
+        var sm = g.SmoothingMode;
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        using (var path = RoundedRect(r, h / 2))
+        using (var b = new SolidBrush(it.IsEnabled ? Color.FromArgb(34, 158, 74) : Color.FromArgb(176, 176, 176)))
+            g.FillPath(b, path);
+        int knob = h - 5;
+        int kx = it.IsEnabled ? r.Right - knob - 2 : r.X + 2;
+        using (var kb = new SolidBrush(Color.White))
+            g.FillEllipse(kb, kx, r.Y + 2, knob, knob);
+        g.SmoothingMode = sm;
     }
 
     /// <summary>Title cell: the process icon drawn immediately before the name text.</summary>
@@ -535,7 +574,7 @@ public sealed class TabView
         {
             var img = _images.Images[idx];
             g.DrawImage(img, r.Left + 4, r.Top + (r.Height - img.Height) / 2, img.Width, img.Height);
-            iconW = img.Width + 6;
+            iconW = img.Width + 10; // (g) clear gap between the icon and the title text
         }
         var font = e.Item.UseItemStyleForSubItems ? e.Item.Font : e.SubItem.Font;
         var fore = e.Item.Selected ? SystemColors.HighlightText : SystemColors.WindowText;

@@ -33,6 +33,7 @@ public sealed partial class MainForm
         new() { Id = "startmode", Header = "Startup", Width = 140, AutoWidth = true },
         new() { Id = "imagepath", Header = "Image Path", Width = 360 },
         new() { Id = "service", Header = "Service Name", Width = 200 },
+        new() { Id = "user", Header = "Log On", Width = 130 },
         new() { Id = "whitelist", Header = "Whitelist", Width = 80 },
         new() { Id = "lastchange", Header = "Last change", Width = 130 },
         new() { Id = "virus", Header = "VirusTotal", Width = 90 },
@@ -68,10 +69,13 @@ public sealed partial class MainForm
     }
     private void OnTabChanged()
     {
-        _search.TextChanged -= null; // no-op guard
         var v = ActiveView;
         // restore per-tab filter text into the shared box
         _search.Text = _state.GetSearch(v.Key);
+        // (c) every tab switch returns the caret to the filter box until the user
+        // deliberately clicks somewhere else.
+        _search.Focus();
+        _search.Select(_search.Text.Length, 0);
         if (!_loadedAsync.Contains(v.Key))
         {
             _loadedAsync.Add(v.Key);
@@ -100,17 +104,14 @@ public sealed partial class MainForm
         {
             try
             {
-                int n = 0;
                 foreach (var it in p.Scan())
                     if (it.Category == cat)
                     {
                         try { PublisherHelper.Enrich(it); } catch { }
                         list.Add(it);
-                        n++;
                     }
-                Dbg($"scan {p.GetType().Name} cat={cat} matched={n} total={list.Count}");
             }
-            catch (Exception ex) { Dbg($"scan {p.GetType().Name} THREW: {ex.Message}"); }
+            catch { /* one provider failing must not abort the whole scan */ }
         }
         return list;
     }
@@ -128,27 +129,26 @@ public sealed partial class MainForm
             try
             {
                 var items = ScanCategory(cat);
-                Dbg($"[{view.Key}] scan returned {items.Count}");
                 ApplyLastChanges(items);
                 ApplyVtCache(items);
                 if (cat == ItemCategory.Tasks) items = ApplyTaskFilters(items);
-                Dbg($"[{view.Key}] post-filter {items.Count}");
+                if (cat == ItemCategory.Services) items = ApplyServiceFilters(items);
                 view.Page.BeginInvoke(() =>
                 {
                     view.SetItems(items);
                     UpdateStatus();
                 });
             }
-            catch (Exception ex)
-            {
-                Dbg($"[{view.Key}] FAULT: {ex}");
-            }
+            catch { /* background scan failure must never crash the UI thread */ }
         });
     }
 
-    private static void Dbg(string s)
+    /// <summary>Services filter (m2): optionally hide services whose verified publisher
+    /// is Microsoft. Off by default; the status bar counts reflect what is visible.</summary>
+    private List<StartupItem> ApplyServiceFilters(List<StartupItem> items)
     {
-        try { System.IO.File.AppendAllText(System.IO.Path.Combine(System.IO.Path.GetTempPath(), "sg_dbg.log"), $"[{DateTime.Now:HH:mm:ss}] {s}{Environment.NewLine}"); } catch { }
+        if (!_state.HideMsServices) return items;
+        return items.Where(it => it.Kind != PublisherKind.Microsoft).ToList();
     }
 
     /// <summary>Autoruns-style task filters (task f): drop tasks whose TaskPath starts
@@ -157,15 +157,13 @@ public sealed partial class MainForm
     private List<StartupItem> ApplyTaskFilters(List<StartupItem> items)
     {
         if (!_state.TaskFilterWindows && !_state.TaskFilterMicrosoft) return items;
-        var filtered = items.Where(it =>
+        return items.Where(it =>
         {
             var p = it.TaskPath ?? "";
             if (_state.TaskFilterWindows && p.StartsWith(@"\Microsoft\Windows\", StringComparison.OrdinalIgnoreCase)) return false;
             if (_state.TaskFilterMicrosoft && p.StartsWith(@"\Microsoft\", StringComparison.OrdinalIgnoreCase)) return false;
             return true;
         }).ToList();
-        Dbg($"[tasks] filter win={_state.TaskFilterWindows} ms={_state.TaskFilterMicrosoft}: {items.Count} -> {filtered.Count}");
-        return filtered;
     }
 
     /// <summary>Detect changed/new items vs the persisted baseline; stamp LastChange.</summary>

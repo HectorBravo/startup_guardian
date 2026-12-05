@@ -30,6 +30,11 @@ public static partial class PublisherHelper
         // 2) No spaces at all → the whole thing is the image (never needs quotes).
         if (!command.Contains(' ')) return (command, "", false);
 
+        // 2b) The ENTIRE unquoted command is itself a real path that exists
+        //     (e.g. c:\programData\Microsoft\Windows\Start Menu\Programs\Startup\desktop.ini
+        //     — hidden/system files included, any extension). (f)
+        try { if (File.Exists(command)) return (command, "", false); } catch { }
+
         // 3) Unquoted with spaces: find the LONGEST leading prefix that both ends in a
         //    known image extension and exists on disk.
         for (int i = command.Length; i >= 4; i--)

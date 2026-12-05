@@ -86,6 +86,9 @@ public sealed partial class MainForm : Form
             RefreshItems();
             _monitor.Start();
             StartUpdateMonitor();
+            // (c) focus the filter immediately so typing works from frame one.
+            _search.Focus();
+            _search.SelectAll();
             if (_state.StartMinimized)
             {
                 // Open straight to the tray on startup (no visible window, no taskbar entry).
@@ -110,6 +113,28 @@ public sealed partial class MainForm : Form
         var btnEnable = new ToolStripButton("Enable") { Name = "btnEnable" };
         var btnDisable = new ToolStripButton("Disable") { Name = "btnDisable" };
         var btnSettings = new ToolStripButton("Settings") { Name = "btnSettings" };
+        var btnHistory = new ToolStripButton("History") { Name = "btnHistory", ToolTipText = "Action history: user decisions taken on alerts, with Undo." };
+        // (m2) Services filter — hide verified-Microsoft services. Off by default.
+        var svcFilterBtn = new ToolStripDropDownButton("Service Filter")
+        {
+            Name = "btnServiceFilter",
+            Alignment = ToolStripItemAlignment.Right,
+            ToolTipText = "Hide Microsoft-published services from the Services tab.",
+        };
+        var miHideMs = new ToolStripMenuItem("Hide Microsoft services")
+        {
+            CheckOnClick = true,
+            Checked = _state.HideMsServices,
+            ToolTipText = "Hide services whose verified publisher is Microsoft.",
+        };
+        svcFilterBtn.DropDownItems.Add(miHideMs);
+        miHideMs.Click += (_, _) =>
+        {
+            _state.HideMsServices = miHideMs.Checked;
+            _state.Save();
+            _loadedAsync.Add("services");
+            LoadTabAsync(_servicesView);
+        };
         // Autoruns-style task filters (task f): persisted in AppState, applied on populate.
         var taskFilterBtn = new ToolStripDropDownButton("Task Filter")
         {
@@ -142,8 +167,8 @@ public sealed partial class MainForm : Form
         {
             btnAdd, btnEdit, btnRemove, new ToolStripSeparator(),
             btnEnable, btnDisable, new ToolStripSeparator(),
-            _btnRecalc, btnSettings, new ToolStripSeparator(),
-            _checkUpdateBtn, _updateLabel, taskFilterBtn, searchLbl, searchBox,
+            _btnRecalc, btnSettings, btnHistory, new ToolStripSeparator(),
+            _checkUpdateBtn, _updateLabel, svcFilterBtn, taskFilterBtn, searchLbl, searchBox,
         });
 
         btnAdd.Click += (_, _) => ShowAddDialog();
@@ -153,6 +178,7 @@ public sealed partial class MainForm : Form
         btnDisable.Click += (_, _) => ToggleSelected(false);
         _btnRecalc.Click += (_, _) => { _monitor.UpdateBaseline(); RecalculateHashes(); };
         btnSettings.Click += (_, _) => ShowSettings();
+        btnHistory.Click += (_, _) => ShowHistory();
         _checkUpdateBtn.Click += (_, _) => ForceUpdateCheck();
         _updateLabel.Click += (_, _) => PromptInstallUpdate();
     }

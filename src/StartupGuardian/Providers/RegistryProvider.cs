@@ -32,19 +32,37 @@ public sealed partial class RegistryProvider : IStartupProvider
     private static IEnumerable<StartupItem> ScanLocation(LocationKind kind, string display, string hive, string path)
     {
         RegistryKey? key = null;
+        RegistryKey? approvedRun = null;
+        RegistryKey? approvedRunOnce = null;
         try
         {
             var baseKey = hive == "HKCU" ? Registry.CurrentUser : Registry.LocalMachine;
             key = baseKey.OpenSubKey(path, writable: false);
             if (key == null) return Enumerable.Empty<StartupItem>();
 
+            // (b/s) Task Manager disables Run items via Explorer\StartupApproved\Run[Once]
+            // binaries — read them so the enabled state matches what Windows shows.
+            try
+            {
+                int cut = path.LastIndexOf('\\');
+                if (cut > 0)
+                {
+                    var cv = path[..cut];
+                    approvedRun = baseKey.OpenSubKey(cv + @"\Explorer\StartupApproved\Run", false);
+                    approvedRunOnce = baseKey.OpenSubKey(cv + @"\Explorer\StartupApproved\RunOnce", false);
+                }
+            }
+            catch { /* optional */ }
+
             var results = new List<StartupItem>();
             foreach (var valueName in key.GetValueNames())
             {
                 if (string.IsNullOrEmpty(valueName)) continue;
                 var value = key.GetValue(valueName) as string ?? "";
-                bool isDisabled = valueName.StartsWith(DisabledPrefix, StringComparison.Ordinal);
-                string displayName = isDisabled ? valueName.Substring(DisabledPrefix.Length) : valueName;
+                bool isDisabled = valueName.StartsWith(DisabledPrefix, StringComparison.Ordinal)
+                    || ApprovedDisabled(approvedRun, valueName)
+                    || ApprovedDisabled(approvedRunOnce, valueName);
+                string displayName = isDisabled ? valueName.TrimStart(DisabledPrefix[0]) : valueName;
                 if (string.IsNullOrEmpty(displayName)) displayName = valueName;
 
                 // Expand %SystemRoot%, %APPDATA% etc. so downstream enrichment
@@ -66,7 +84,20 @@ public sealed partial class RegistryProvider : IStartupProvider
             return results;
         }
         catch { return Enumerable.Empty<StartupItem>(); }
-        finally { key?.Dispose(); }
+        finally { key?.Dispose(); approvedRun?.Dispose(); approvedRunOnce?.Dispose(); }
+    }
+
+    /// <summary>True when StartupApproved holds a binary whose first byte marks the entry
+    /// disabled (Task Manager writes 0x03; 0x00/enabling removes the value).</summary>
+    private static bool ApprovedDisabled(RegistryKey? approved, string valueName)
+    {
+        try
+        {
+            if (approved?.GetValue(valueName) is byte[] b && b.Length > 0)
+                return b[0] != 0;
+        }
+        catch { }
+        return false;
     }
 
     private static IEnumerable<StartupItem> ScanWinlogon()

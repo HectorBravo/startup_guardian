@@ -69,7 +69,6 @@ public sealed class RealtimeMonitor : IDisposable
         {
             var current = new Dictionary<string, BaseEntry>(StringComparer.OrdinalIgnoreCase);
             var changes = new List<(StartupItem item, MonitorChange kind, string? prevCommand)>();
-
             foreach (var provider in _providers)
             {
                 try
@@ -98,9 +97,11 @@ public sealed class RealtimeMonitor : IDisposable
                     _baseline[item.Key] = new BaseEntry(item.IsEnabled, item.ChangeSig, item.Command);
 
             foreach (var (item, kind, prev) in changes)
+            {
                 ItemChanged?.Invoke(item, kind, prev);
+            }
         }
-        catch { }
+        catch { /* monitor must never throw across the timer */ }
         finally { Volatile.Write(ref _scanning, 0); }
     }
 
