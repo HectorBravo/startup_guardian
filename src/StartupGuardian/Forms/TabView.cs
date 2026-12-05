@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Drawing.Drawing2D;
+using System.Runtime.InteropServices;
 using HectorBravo.StartupGuardian.Helpers;
 using HectorBravo.StartupGuardian.Models;
 
@@ -22,6 +23,10 @@ public sealed class TabView
     private int _vtColIndex = -1;
     private int _statusColIndex = -1;
     private int _titleColIndex = -1;
+    private List<string> _visibleIds = new();
+    // Header-click sorting state (task g): null = unsorted, else column Id + direction.
+    private string? _sortColId;
+    private bool _sortAsc = true;
     private readonly ToolTip _hoverTip = new() { InitialDelay = 350, ReshowDelay = 80, AutoPopDelay = 6000 };
     private readonly GuardianListView _list;
 
@@ -64,7 +69,8 @@ public sealed class TabView
         _icons = new IconHelper(_images);
         _list.HeaderRightClicked += ShowColumnMenu;
         _list.DoubleClick += (_, _) => { var it = SelectedItem; if (it != null) EditRequested?.Invoke(it); };
-        _list.DrawColumnHeader += (_, e) => { e.DrawDefault = true; };
+        _list.DrawColumnHeader += OnDrawColumnHeader;
+        _list.ColumnClick += OnHeaderClicked;
         _list.DrawItem += (_, e) => { e.DrawDefault = true; };
         _list.DrawSubItem += OnDrawSubItem;
         _list.MouseMove += OnMouseMove;
@@ -81,10 +87,12 @@ public sealed class TabView
         _vtColIndex = -1;
         _statusColIndex = -1;
         _titleColIndex = -1;
+        _visibleIds = new List<string>();
         int idx = 0;
         foreach (var c in cols.Where(c => c.Visible))
         {
             Lv.Columns.Add(c.Header, c.Width);
+            _visibleIds.Add(c.Id);
             if (c.Id == "virus") _vtColIndex = idx;
             if (c.Id == "status") _statusColIndex = idx;
             if (c.Id == "title") _titleColIndex = idx;
@@ -117,18 +125,25 @@ public sealed class TabView
     private static bool Contains(string? hay, string needle) =>
         hay != null && hay.Contains(needle, StringComparison.OrdinalIgnoreCase);
 
-    /// <summary>Rebuild rows honoring filter, column order, colors, and icons.</summary>
+    /// <summary>Rebuild rows honoring filter, sort, column order, colors, and icons.</summary>
     public void Populate()
     {
         var visible = _cols.Where(c => c.Visible).ToList();
         if (visible.Count == 0) return;
 
+        IEnumerable<StartupItem> rows = _items.Where(Matches);
+        if (!string.IsNullOrEmpty(_sortColId))
+        {
+            var sid = _sortColId!;
+            rows = _sortAsc
+                ? rows.OrderBy(x => Cell(x, sid), StringComparer.OrdinalIgnoreCase)
+                : rows.OrderByDescending(x => Cell(x, sid), StringComparer.OrdinalIgnoreCase);
+        }
+
         Lv.BeginUpdate();
         Lv.Items.Clear();
-        foreach (var it in _items)
+        foreach (var it in rows)
         {
-            if (!Matches(it)) continue;
-
             // Icons are owner-drawn inside the Title cell (DrawTitleCell), so the
             // ListView's built-in column-0 image is NOT used — the icon follows the
             // Title column wherever the user places it (task d).
@@ -152,6 +167,9 @@ public sealed class TabView
     /// </summary>
     private void ApplyWidthPolicy(List<ColumnDef> visible)
     {
+        // Never auto-fit against an EMPTY list — that would lock every column to
+        // header-only width (the "columns shrink" bug) until items arrive.
+        if (Lv.Items.Count == 0) return;
         for (int i = 0; i < Lv.Columns.Count && i < visible.Count; i++)
         {
             var def = visible[i];
@@ -416,6 +434,9 @@ public sealed class TabView
             var mi = new ToolStripMenuItem(def.Header) { Checked = def.Visible, CheckOnClick = true };
             mi.Click += (_, _) =>
             {
+                // Capture the user's live widths/order BEFORE rebuilding, so
+                // toggling a column never shrinks the others (task a).
+                SyncLayout();
                 def.Visible = mi.Checked;
                 if (_cols.All(c => !c.Visible)) { def.Visible = true; mi.Checked = true; }
                 BuildColumns(_cols);
@@ -427,47 +448,65 @@ public sealed class TabView
         menu.Show(Lv, clientPt);
     }
 
+    // ---- Header sorting (task g): click cycles asc -> desc -> unsorted ----
+
+    private void OnHeaderClicked(object? sender, ColumnClickEventArgs e)
+    {
+        if (e.Column < 0 || e.Column >= _visibleIds.Count) return;
+        var id = _visibleIds[e.Column];
+        if (_sortColId != id) { _sortColId = id; _sortAsc = true; }
+        else if (_sortAsc) _sortAsc = false;
+        else _sortColId = null;
+        Populate();
+    }
+
+    private void OnDrawColumnHeader(object? sender, DrawListViewColumnHeaderEventArgs e)
+    {
+        e.DrawDefault = false;
+        var g = e.Graphics;
+        using (var b = new SolidBrush(SystemColors.Control)) g.FillRectangle(b, e.Bounds);
+        using (var p = new Pen(SystemColors.ControlDark))
+            g.DrawLine(p, e.Bounds.Left, e.Bounds.Bottom - 1, e.Bounds.Right - 1, e.Bounds.Bottom - 1);
+
+        int tx = e.Bounds.Left + 4;
+        bool sorted = e.ColumnIndex >= 0 && e.ColumnIndex < _visibleIds.Count
+                      && _visibleIds[e.ColumnIndex] == _sortColId;
+        if (sorted)
+        {
+            DrawSortArrow(g, new Rectangle(e.Bounds.Left + 3, e.Bounds.Top + (e.Bounds.Height - 9) / 2, 9, 9), _sortAsc);
+            tx += 14;
+        }
+        string headerText = e.ColumnIndex >= 0 && e.ColumnIndex < Lv.Columns.Count
+            ? Lv.Columns[e.ColumnIndex].Text
+            : "";
+        TextRenderer.DrawText(g, headerText, e.Font ?? Lv.Font,
+            new Rectangle(tx, e.Bounds.Top, Math.Max(1, e.Bounds.Width - (tx - e.Bounds.Left) - 4), e.Bounds.Height),
+            SystemColors.ControlText,
+            TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
+    }
+
+    private static void DrawSortArrow(Graphics g, Rectangle r, bool asc)
+    {
+        using var b = new SolidBrush(Color.FromArgb(70, 70, 70));
+        PointF[] pts = asc
+            ? new[] { new PointF(r.Left + r.Width / 2f, r.Top), new PointF(r.Right, r.Bottom), new PointF(r.Left, r.Bottom) }
+            : new[] { new PointF(r.Left, r.Top), new PointF(r.Right, r.Top), new PointF(r.Left + r.Width / 2f, r.Bottom) };
+        g.FillPolygon(b, pts);
+    }
+
     // ---- Owner-drawn cells: status checkbox + title icon (tasks c, d) ----
 
-    /// <summary>Status cell: Windows-style rounded checkbox — blue with a white tick when
-    /// enabled, empty gray box when disabled. Clicking it toggles the entry.</summary>
+    /// <summary>Status cell: the NATIVE Windows checkbox (ControlPaint/ButtonState) —
+    /// checked blue tick when enabled, empty when disabled. Clicking it toggles.</summary>
     private void DrawStatusCell(DrawListViewSubItemEventArgs e)
     {
         e.DrawDefault = false;
         e.DrawBackground();
         var it = e.Item.Tag as StartupItem;
         if (it == null) return;
-        var g = e.Graphics;
-        const int side = 16;
+        const int side = 13;
         var r = new Rectangle(e.Bounds.Left + 6, e.Bounds.Top + (e.Bounds.Height - side) / 2, side, side);
-        var sm = g.SmoothingMode;
-        g.SmoothingMode = SmoothingMode.AntiAlias;
-        using (var path = RoundedRect(r, 4))
-        {
-            if (it.IsEnabled)
-            {
-                using var fill = new SolidBrush(Color.FromArgb(0, 103, 192)); // Windows accent blue
-                g.FillPath(fill, path);
-                using var pen = new Pen(Color.White, 2f)
-                {
-                    StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round,
-                };
-                g.DrawLines(pen, new[]
-                {
-                    new PointF(r.Left + r.Width * 0.24f, r.Top + r.Height * 0.52f),
-                    new PointF(r.Left + r.Width * 0.42f, r.Top + r.Height * 0.70f),
-                    new PointF(r.Left + r.Width * 0.76f, r.Top + r.Height * 0.30f),
-                });
-            }
-            else
-            {
-                using var fill = new SolidBrush(Color.FromArgb(250, 250, 250));
-                g.FillPath(fill, path);
-                using var pen = new Pen(Color.FromArgb(140, 140, 140), 1.4f);
-                g.DrawPath(pen, path);
-            }
-        }
-        g.SmoothingMode = sm;
+        ControlPaint.DrawCheckBox(e.Graphics, r, it.IsEnabled ? ButtonState.Checked : ButtonState.Normal);
     }
 
     /// <summary>Title cell: the process icon drawn immediately before the name text.</summary>
@@ -509,14 +548,33 @@ public sealed class TabView
     /// <summary>
     /// ListView subclass that intercepts WM_CONTEXTMENU when the right-click lands on the
     /// column-header band, so the column menu opens there instead of the row menu.
+    /// The band is measured from the REAL header control (LVM_GETHEADER) so it stays
+    /// correct even when the list is empty (task f). Double buffering kills the
+    /// resize/repaint flicker (task h).
     /// </summary>
     private sealed class GuardianListView : ListView
     {
+        private const int LVM_GETHEADER = 0x101F;
+        private const int WM_CONTEXTMENU = 0x007B;
+
+        [DllImport("user32.dll")] private static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wp, IntPtr lp);
+        [DllImport("user32.dll")] private static extern bool GetWindowRect(IntPtr hWnd, out RECT r);
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct RECT { public int Left, Top, Right, Bottom; }
+
         public event Action<Point>? HeaderRightClicked;
+
+        public GuardianListView()
+        {
+            // Smooth repaint while resizing columns / hovering (task h).
+            typeof(Control).GetProperty("DoubleBuffered",
+                System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
+                .SetValue(this, true);
+        }
 
         protected override void WndProc(ref Message m)
         {
-            const int WM_CONTEXTMENU = 0x007B;
             if (m.Msg == WM_CONTEXTMENU)
             {
                 long lp = m.LParam;
@@ -535,6 +593,20 @@ public sealed class TabView
             base.WndProc(ref m);
         }
 
-        private int HeaderBand() => Items.Count > 0 ? Items[0].Bounds.Top : (int)(Font.Height * 1.6);
+        /// <summary>Header band height in client coords, from the real header control.</summary>
+        private int HeaderBand()
+        {
+            try
+            {
+                IntPtr hHeader = SendMessage(Handle, LVM_GETHEADER, IntPtr.Zero, IntPtr.Zero);
+                if (hHeader != IntPtr.Zero && GetWindowRect(hHeader, out RECT hr) && GetWindowRect(Handle, out RECT lr))
+                {
+                    int h = hr.Bottom - hr.Top;
+                    if (h > 4) return h;
+                }
+            }
+            catch { }
+            return Items.Count > 0 ? Items[0].Bounds.Top : (int)(Font.Height * 1.6);
+        }
     }
 }

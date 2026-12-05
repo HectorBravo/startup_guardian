@@ -93,7 +93,7 @@ public sealed class VirusTotalClient
             int suspicious = Stat("suspicious");
             // v3 total = sum of the five canonical stats only.
             int total = malicious + suspicious + Stat("harmless") + Stat("undetected") + Stat("timeout");
-            return $"{malicious + suspicious}/{total}";
+            return $"{malicious + suspicious} / {total}";
         }
         catch
         {

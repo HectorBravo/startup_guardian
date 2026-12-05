@@ -57,13 +57,25 @@ public sealed class AppState
                     {
                         // Schema bump (or pre-schema state file) => persisted column
                         // layouts are stale; reset to the current defaults.
-                        if (st.ColumnSchema != 2) { st.Columns = new(); st.ColumnSchema = 2; }
-                        // Purge VirusTotal cache entries written by the old buggy
-                        // parser ("0/0" can never be a real v3 result anymore).
+                        if (st.ColumnSchema != 3) { st.Columns = new(); st.ColumnSchema = 3; }
+                        // VirusTotal cache hygiene: drop stale/invalid entries written by
+                        // the old buggy parser ("0/0", "3/0" — a real v3 result always has
+                        // total >= detected > 0 when detected > 0) plus any cached status
+                        // messages, and normalize survivors to the "d / t" display format.
                         if (st.Vt != null)
                         {
-                            var stale = st.Vt.Where(kv => kv.Value.Score == "0/0").Select(kv => kv.Key).ToList();
-                            foreach (var k in stale) st.Vt.Remove(k);
+                            var remove = new List<string>();
+                            foreach (var kv in st.Vt)
+                            {
+                                var parts = (kv.Value.Score ?? "").Split('/');
+                                if (parts.Length == 2
+                                    && int.TryParse(parts[0].Trim(), out var d)
+                                    && int.TryParse(parts[1].Trim(), out var t)
+                                    && t > 0 && d <= t)
+                                    kv.Value.Score = $"{d} / {t}";
+                                else remove.Add(kv.Key);
+                            }
+                            foreach (var k in remove) st.Vt.Remove(k);
                         }
                         return st;
                     }

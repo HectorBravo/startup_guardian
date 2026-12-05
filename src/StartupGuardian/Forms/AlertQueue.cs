@@ -16,7 +16,7 @@ public sealed class AlertQueue
 {
     private readonly List<AlertCard> _cards = new();
     private const int CardW = 460;
-    private const int CardH = 210;
+    private const int CardH = 244;
     private const int Gap = 10;
 
     public event EventHandler<AlertDecision>? ItemResolved;
@@ -65,7 +65,7 @@ public sealed class AlertCard : Form
         Text = "Startup Guardian";
         FormBorderStyle = FormBorderStyle.FixedToolWindow;
         StartPosition = FormStartPosition.Manual;
-        Size = new Size(460, 210);
+        Size = new Size(460, 244);
         ShowInTaskbar = false;
         TopMost = true;
         BackColor = Color.White;
@@ -94,11 +94,12 @@ public sealed class AlertCard : Form
             TextAlign = ContentAlignment.MiddleCenter,
         });
 
-        var body = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 4, Padding = new Padding(14, 10, 14, 4) };
+        var body = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 5, Padding = new Padding(14, 10, 14, 4) };
         body.Controls.Add(Row("Location:", item.LocationDisplay, 20), 0, 0);
         body.Controls.Add(Row("Name:", item.Name, 20), 0, 1);
-        body.Controls.Add(Row("Command:", item.Command, 54), 0, 2);
-        body.Controls.Add(Row("Image:", item.FileNotFound ? "not found" : item.ImagePath, 20), 0, 3);
+        body.Controls.Add(Row("Description:", item.Description, 34), 0, 2);
+        body.Controls.Add(Row("Command:", item.Command, 54), 0, 3);
+        body.Controls.Add(Row("Image:", item.FileNotFound ? "not found" : item.ImagePath, 20), 0, 4);
 
         var btns = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 46, FlowDirection = FlowDirection.RightToLeft, Padding = new Padding(6, 4, 12, 6) };
         if (kind == MonitorChange.Disabled)

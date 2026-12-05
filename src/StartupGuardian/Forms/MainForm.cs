@@ -14,6 +14,9 @@ public sealed partial class MainForm : Form
     private readonly StatusStrip _status = new();
     private readonly NotifyIcon _tray = new();
     private readonly ContextMenuStrip _trayMenu = new();
+    // Color legend lives on its OWN row below the toolbar (task c, round 3) —
+    // not crammed next to the update controls.
+    private readonly Panel _legendBar = new() { Dock = DockStyle.Top, Height = 30 };
     private readonly ToolTip _legendTip = new() { InitialDelay = 300 };
     private readonly RealtimeMonitor _monitor;
     private readonly List<IStartupProvider> _providers;
@@ -70,9 +73,16 @@ public sealed partial class MainForm : Form
         SetupTabs();
         SetupStatusBar();
         SetupTrayIcon();
+        // Docking order matters: controls dock from the highest index down, so the
+        // toolbar (added last) sits at the very top, the legend bar right below it,
+        // the status strip at the bottom, and the tabs fill the rest (task c).
         Controls.Add(_tabs);
-        Controls.Add(_toolbar);
         Controls.Add(_status);
+        var legendFlow = BuildLegendPanel();
+        legendFlow.Dock = DockStyle.Fill;
+        _legendBar.Controls.Add(legendFlow);
+        Controls.Add(_legendBar);
+        Controls.Add(_toolbar);
 
         _blink.Tick += (_, _) => ToggleBlink();
         Load += (_, _) =>
@@ -131,7 +141,6 @@ public sealed partial class MainForm : Form
 
         var searchLbl = new ToolStripLabel("Filter");
         var searchBox = new ToolStripControlHost(_search) { AutoSize = false, Width = 300, Name = "search" };
-        var legendHost = new ToolStripControlHost(BuildLegendPanel()) { Alignment = ToolStripItemAlignment.Right, AutoSize = true, Name = "legend" };
         _search.PlaceholderText = "Search name, command, publisher, path...";
         _search.TextChanged += (_, _) => ActiveView.ApplyFilter(_search.Text);
 
@@ -140,7 +149,7 @@ public sealed partial class MainForm : Form
             btnAdd, btnEdit, btnRemove, new ToolStripSeparator(),
             btnEnable, btnDisable, new ToolStripSeparator(),
             _btnRecalc, btnSettings, new ToolStripSeparator(),
-            _checkUpdateBtn, _updateLabel, legendHost, taskFilterBtn, searchLbl, searchBox,
+            _checkUpdateBtn, _updateLabel, taskFilterBtn, searchLbl, searchBox,
         });
 
         btnAdd.Click += (_, _) => ShowAddDialog();
@@ -192,11 +201,13 @@ public sealed partial class MainForm : Form
         host.Controls.Add(lbl);
     }
 
-    /// <summary>Re-apply the Autoruns task filters after the user toggles them (task f).</summary>
+    /// <summary>Re-apply the Autoruns task filters after the user toggles them (task f).
+    /// Always does a full reload so the filter is guaranteed to apply even when the
+    /// tasks tab was never visited (the old Populate() path re-rendered UNfiltered items).</summary>
     private void ApplyTaskFilterReload()
     {
-        if (_loadedAsync.Contains("tasks")) LoadTabAsync(_tasksView);
-        else _tasksView.Populate();
+        _loadedAsync.Add("tasks");
+        LoadTabAsync(_tasksView);
     }
 
     private void SetupTabs()

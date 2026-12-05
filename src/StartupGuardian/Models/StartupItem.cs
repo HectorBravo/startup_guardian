@@ -99,9 +99,11 @@ public sealed class StartupItem
     /// <summary>Last task result (Scheduled Tasks tab).</summary>
     public string LastTaskResult { get; set; } = "";
 
-    /// <summary>Unique key for change detection.</summary>
+    /// <summary>Unique key for change detection. The registry '!' disable-prefix is
+    /// stripped so enable/disable flips keep the SAME key (otherwise a disabled item
+    /// looks like a brand-new one and the monitor never reports Enabled/Disabled).</summary>
     public string Key => IsRegistry
-        ? $"REG|{RegistryPath}|{ValueName}"
+        ? $"REG|{RegistryPath}|{ValueName?.TrimStart('!')}"
         : IsFolder
             ? $"FOLD|{FilePath}"
             : IsTask

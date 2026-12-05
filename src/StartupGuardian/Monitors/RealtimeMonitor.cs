@@ -18,6 +18,7 @@ public sealed class RealtimeMonitor : IDisposable
     private readonly List<IStartupProvider> _providers;
     private readonly object _lock = new();
     private bool _disposed;
+    private int _scanning; // re-entrancy guard (task d): a slow scan must not overlap the next tick
 
     /// <summary>Raised on the thread pool when a new/enabled/disabled item is detected.</summary>
     public event Action<StartupItem, MonitorChange>? ItemChanged;
@@ -58,6 +59,7 @@ public sealed class RealtimeMonitor : IDisposable
     private void ScanCallback(object? state)
     {
         if (_disposed) return;
+        if (Interlocked.CompareExchange(ref _scanning, 1, 0) != 0) return; // previous scan still running
         try
         {
             var current = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
@@ -92,6 +94,7 @@ public sealed class RealtimeMonitor : IDisposable
                 ItemChanged?.Invoke(item, kind);
         }
         catch { }
+        finally { Volatile.Write(ref _scanning, 0); }
     }
 
     public void Dispose()

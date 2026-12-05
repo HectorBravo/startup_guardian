@@ -33,7 +33,7 @@ public static partial class PublisherHelper
             return;
         }
 
-        try { var vi = FileVersionInfo.GetVersionInfo(image); if (!string.IsNullOrEmpty(vi.FileDescription)) item.Description = vi.FileDescription; }
+        try { var vi = FileVersionInfo.GetVersionInfo(image); if (string.IsNullOrEmpty(item.Description) && !string.IsNullOrEmpty(vi.FileDescription)) item.Description = vi.FileDescription; }
         catch { }
 
         try { item.FileHash = Sha256(image); } catch { item.FileHash = ""; }

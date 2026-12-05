@@ -1,3 +1,4 @@
+using HectorBravo.StartupGuardian.Helpers;
 using HectorBravo.StartupGuardian.Models;
 using System.Diagnostics;
 using System.Xml;
@@ -43,7 +44,7 @@ public sealed class ScheduledTaskProvider : IStartupProvider
                     var taskName = taskNode.SelectSingleNode("t:RegistrationInfo/t:URI", nsmgr)?.InnerText ?? "";
                     if (string.IsNullOrEmpty(taskName)) continue;
 
-                    var taskDesc = taskNode.SelectSingleNode("t:RegistrationInfo/t:Description", nsmgr)?.InnerText ?? "";
+                    var taskDesc = MuiHelper.Resolve(taskNode.SelectSingleNode("t:RegistrationInfo/t:Description", nsmgr)?.InnerText ?? "");
 
                     // Get action
                     var actions = taskNode.SelectNodes("t:Actions/*", nsmgr);

@@ -1,3 +1,4 @@
+using HectorBravo.StartupGuardian.Helpers;
 using HectorBravo.StartupGuardian.Models;
 using Microsoft.Win32;
 
@@ -45,7 +46,7 @@ public sealed class ServiceProvider : IStartupProvider
                 };
 
                 var imagePath = key.GetValue("ImagePath") as string ?? "";
-                var description = (key.GetValue("Description") as string) ?? "";
+                var description = MuiHelper.Resolve(key.GetValue("Description") as string ?? "");
                 var displayName = (key.GetValue("DisplayName") as string) ?? name;
                 if (string.IsNullOrEmpty(displayName)) displayName = name;
 

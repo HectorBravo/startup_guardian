@@ -10,10 +10,11 @@ public sealed partial class MainForm
 
     // NOTE: the FIRST column in each set hosts the row icon (ListView draws the icon
     // in column 0), so "Title" leads every tab. Widths are fallbacks (AutoWidth on).
+    // Status leads by user request (task e, round 3) — icons live in Title.
     private static List<ColumnDef> AppsDefaults() => new()
     {
-        new() { Id = "title", Header = "Title", Width = 220 },
         new() { Id = "status", Header = "Status", Width = 60 },
+        new() { Id = "title", Header = "Title", Width = 220 },
         new() { Id = "description", Header = "Description", Width = 180 },
         new() { Id = "publisher", Header = "Publisher", Width = 200 },
         new() { Id = "imagepath", Header = "Image Path", Width = 340 },
@@ -25,8 +26,8 @@ public sealed partial class MainForm
 
     private static List<ColumnDef> ServicesDefaults() => new()
     {
-        new() { Id = "title", Header = "Title", Width = 240 },
         new() { Id = "status", Header = "Status", Width = 60 },
+        new() { Id = "title", Header = "Title", Width = 240 },
         new() { Id = "description", Header = "Description", Width = 260 },
         new() { Id = "publisher", Header = "Publisher", Width = 200 },
         new() { Id = "startmode", Header = "Startup", Width = 140, AutoWidth = true },
@@ -38,8 +39,8 @@ public sealed partial class MainForm
 
     private static List<ColumnDef> TasksDefaults() => new()
     {
-        new() { Id = "title", Header = "Title", Width = 220 },
         new() { Id = "status", Header = "Status", Width = 60 },
+        new() { Id = "title", Header = "Title", Width = 220 },
         new() { Id = "description", Header = "Description", Width = 200 },
         new() { Id = "publisher", Header = "Publisher", Width = 200 },
         new() { Id = "imagepath", Header = "Image Path", Width = 340 },
@@ -63,7 +64,6 @@ public sealed partial class MainForm
         view.Lv.ContextMenuStrip = BuildRowMenu(view.Key);
         view.ApplyFilter(_state.GetSearch(view.Key));
     }
-
     private void OnTabChanged()
     {
         _search.TextChanged -= null; // no-op guard
@@ -154,13 +154,15 @@ public sealed partial class MainForm
     private List<StartupItem> ApplyTaskFilters(List<StartupItem> items)
     {
         if (!_state.TaskFilterWindows && !_state.TaskFilterMicrosoft) return items;
-        return items.Where(it =>
+        var filtered = items.Where(it =>
         {
             var p = it.TaskPath ?? "";
             if (_state.TaskFilterWindows && p.StartsWith(@"\Microsoft\Windows\", StringComparison.OrdinalIgnoreCase)) return false;
             if (_state.TaskFilterMicrosoft && p.StartsWith(@"\Microsoft\", StringComparison.OrdinalIgnoreCase)) return false;
             return true;
         }).ToList();
+        Dbg($"[tasks] filter win={_state.TaskFilterWindows} ms={_state.TaskFilterMicrosoft}: {items.Count} -> {filtered.Count}");
+        return filtered;
     }
 
     /// <summary>Detect changed/new items vs the persisted baseline; stamp LastChange.</summary>
@@ -254,7 +256,8 @@ public sealed partial class MainForm
     private void UpdateStatus()
     {
         var lbl = (ToolStripStatusLabel)_status.Items["lblStatus"]!;
-        int a = _appsView.Items.Count, s = _servicesView.Items.Count, t = _tasksView.Items.Count;
+        // Visible row counts (after filter/sort), not raw totals (task i).
+        int a = _appsView.Lv.Items.Count, s = _servicesView.Lv.Items.Count, t = _tasksView.Lv.Items.Count;
         var vt = string.IsNullOrEmpty(_state.VtApiKey) ? "VT: off" : "VT: on";
         lbl.Text = $"Apps: {a} | Services: {s} | Tasks: {t} | {vt} | {DateTime.Now:HH:mm:ss}";
     }

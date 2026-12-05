@@ -16,8 +16,21 @@ public sealed partial class MainForm
     {
         // Refresh enrichment (publisher/hash/icon) for the alert card.
         try { PublisherHelper.Enrich(item); } catch { }
-        if (item.Category == ItemCategory.Apps) _appsView.SetItems(BuildLiveApps());
+        // Show the card FIRST (task d): the user must see the alert immediately —
+        // the heavy apps rescan happens afterwards, off the UI thread.
         _alerts.Enqueue(this, item, kind);
+        if (item.Category == ItemCategory.Apps)
+        {
+            Task.Run(() =>
+            {
+                try
+                {
+                    var apps = BuildLiveApps();
+                    try { BeginInvoke(() => _appsView.SetItems(apps)); } catch { }
+                }
+                catch { }
+            });
+        }
     }
 
     /// <summary>Re-scan apps for the live list after a change (keeps the visible tab fresh).</summary>
