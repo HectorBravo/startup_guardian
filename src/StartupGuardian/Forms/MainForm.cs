@@ -14,10 +14,8 @@ public sealed partial class MainForm : Form
     private readonly StatusStrip _status = new();
     private readonly NotifyIcon _tray = new();
     private readonly ContextMenuStrip _trayMenu = new();
-    // Color legend lives on its OWN row below the toolbar (task c, round 3) —
-    // not crammed next to the update controls.
-    private readonly Panel _legendBar = new() { Dock = DockStyle.Top, Height = 30 };
-    private readonly ToolTip _legendTip = new() { InitialDelay = 300 };
+    // The color legend was removed (task d): the meaning of each row color is now
+    // shown as a hover tooltip on the row itself (TabView.OnMouseMove).
     private readonly RealtimeMonitor _monitor;
     private readonly List<IStartupProvider> _providers;
     private readonly UpdateService _updateSvc = new();
@@ -74,14 +72,10 @@ public sealed partial class MainForm : Form
         SetupStatusBar();
         SetupTrayIcon();
         // Docking order matters: controls dock from the highest index down, so the
-        // toolbar (added last) sits at the very top, the legend bar right below it,
-        // the status strip at the bottom, and the tabs fill the rest (task c).
+        // toolbar (added last) sits at the very top, the status strip at the bottom,
+        // and the tabs fill the rest.
         Controls.Add(_tabs);
         Controls.Add(_status);
-        var legendFlow = BuildLegendPanel();
-        legendFlow.Dock = DockStyle.Fill;
-        _legendBar.Controls.Add(legendFlow);
-        Controls.Add(_legendBar);
         Controls.Add(_toolbar);
 
         _blink.Tick += (_, _) => ToggleBlink();
@@ -163,42 +157,17 @@ public sealed partial class MainForm : Form
         _updateLabel.Click += (_, _) => PromptInstallUpdate();
     }
 
-    // ---- Color legend (task m): Autoruns row-color key, right-aligned in the toolbar ----
+    // ---- Stable display order for the Apps tab (task c) ----
+    // Each item gets a slot the first time it is seen; edits (delete+recreate) or
+    // rescans never reshuffle the list — new items append at the end.
+    private readonly Dictionary<string, int> _itemOrder = new(StringComparer.OrdinalIgnoreCase);
+    private int _orderNext;
 
-    /// <summary>Builds the legend strip: 12x12 colored squares + labels matching TabView's
-    /// row colors (TabView.Lg* are the exact RowColor() values).</summary>
-    private Panel BuildLegendPanel()
+    private void StabilizeOrder(List<StartupItem> items)
     {
-        var p = new FlowLayoutPanel
-        {
-            AutoSize = true,
-            AutoSizeMode = AutoSizeMode.GrowAndShrink,
-            FlowDirection = FlowDirection.LeftToRight,
-            WrapContents = false,
-            Margin = new Padding(6, 0, 6, 0),
-        };
-        AddLegendSwatch(p, TabView.LgMicrosoft, "Microsoft (verified)", "Publisher signature verified as Microsoft.");
-        AddLegendSwatch(p, TabView.LgVerified, "Verified", "Valid digital signature from a verified third-party publisher.");
-        AddLegendSwatch(p, TabView.LgNotVerified, "Not verified", "Signature present but the publisher could not be verified - review before enabling.");
-        AddLegendSwatch(p, TabView.LgNotFound, "File not found", "The referenced image file no longer exists on disk.");
-        AddLegendSwatch(p, TabView.LgQuotes, "Needs quotes", "Image path contains spaces but is not quoted in the command - edit the entry and wrap the path in quotation marks.");
-        return p;
-    }
-
-    private void AddLegendSwatch(FlowLayoutPanel host, Color color, string text, string tip)
-    {
-        var box = new Panel { Width = 12, Height = 12, BackColor = color, Margin = new Padding(8, 7, 2, 0) };
-        var lbl = new Label
-        {
-            Text = text,
-            AutoSize = true,
-            Margin = new Padding(0, 1, 8, 0),
-            Font = new Font("Segoe UI", 8.25f),
-        };
-        _legendTip.SetToolTip(box, tip);
-        _legendTip.SetToolTip(lbl, tip);
-        host.Controls.Add(box);
-        host.Controls.Add(lbl);
+        foreach (var it in items)
+            if (!_itemOrder.ContainsKey(it.Key)) _itemOrder[it.Key] = _orderNext++;
+        items.Sort((a, b) => _itemOrder[a.Key].CompareTo(_itemOrder[b.Key]));
     }
 
     /// <summary>Re-apply the Autoruns task filters after the user toggles them (task f).
@@ -231,6 +200,7 @@ public sealed partial class MainForm : Form
         _tray.Text = "Startup Guardian";
         _tray.Visible = true;
         _trayMenu.Items.Add("Show", null, (_, _) => RestoreFromTray());
+        _trayMenu.Items.Add("Action history", null, (_, _) => ShowHistory());
         _trayMenu.Items.Add("Exit", null, (_, _) => DoExit());
         _tray.ContextMenuStrip = _trayMenu;
         _tray.DoubleClick += (_, _) => RestoreFromTray();

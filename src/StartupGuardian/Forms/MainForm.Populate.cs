@@ -33,6 +33,7 @@ public sealed partial class MainForm
         new() { Id = "startmode", Header = "Startup", Width = 140, AutoWidth = true },
         new() { Id = "imagepath", Header = "Image Path", Width = 360 },
         new() { Id = "service", Header = "Service Name", Width = 200 },
+        new() { Id = "whitelist", Header = "Whitelist", Width = 80 },
         new() { Id = "lastchange", Header = "Last change", Width = 130 },
         new() { Id = "virus", Header = "VirusTotal", Width = 90 },
     };
@@ -46,6 +47,7 @@ public sealed partial class MainForm
         new() { Id = "imagepath", Header = "Image Path", Width = 340 },
         new() { Id = "arguments", Header = "Parameters", Width = 160 },
         new() { Id = "taskpath", Header = "Task Path", Width = 260 },
+        new() { Id = "whitelist", Header = "Whitelist", Width = 80 },
         new() { Id = "lastrun", Header = "Last Run", Width = 130 },
         new() { Id = "lastresult", Header = "Last Result", Width = 100 },
         new() { Id = "lastchange", Header = "Last change", Width = 130 },
@@ -83,6 +85,7 @@ public sealed partial class MainForm
         var apps = ScanCategory(ItemCategory.Apps);
         ApplyLastChanges(apps);
         ApplyVtCache(apps);
+        StabilizeOrder(apps);
         _appsView.SetItems(apps);
 
         // Services + Tasks: (re)load in the background so the UI stays responsive.
@@ -191,6 +194,7 @@ public sealed partial class MainForm
             }
             if (_state.LastChange.TryGetValue(it.Key, out var iso) && DateTime.TryParse(iso, out var dt))
                 it.LastChange = dt;
+            it.Whitelisted = _state.Whitelisted.ContainsKey(it.Key); // task j
         }
         if (dirty) _state.Save();
     }

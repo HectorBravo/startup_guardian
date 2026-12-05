@@ -2,7 +2,6 @@ using System.Text.Json;
 using HectorBravo.StartupGuardian.Models;
 
 namespace HectorBravo.StartupGuardian.State;
-
 /// <summary>
 /// Persists app state to %APPDATA%\StartupGuardian\state.json:
 /// per-tab column layout (visible + order + width), search text, last-change
@@ -29,6 +28,23 @@ public sealed class AppState
     public Dictionary<string, string> Baseline { get; set; } = new();    // itemKey -> changeSig
     public Dictionary<string, VtEntry> Vt { get; set; } = new();         // sha256 -> result
     public Dictionary<string, string> Hashes { get; set; } = new();       // itemKey -> sha256 (last seen)
+    /// <summary>Whitelisted task/service keys: change alerts are suppressed (task j).</summary>
+    public Dictionary<string, string> Whitelisted { get; set; } = new();  // itemKey -> ISO when whitelisted
+    /// <summary>Newest-first log of user actions taken on alerts, with enough data to Undo (task i).</summary>
+    public List<HistoryEntry> History { get; set; } = new();
+
+    public sealed class HistoryEntry
+    {
+        public string Time { get; set; } = "";          // ISO 8601
+        public string Action { get; set; } = "";       // Disable / Enable / Delete / Allow / Whitelist / ...
+        public string Name { get; set; } = "";
+        public string ItemKey { get; set; } = "";
+        public string Command { get; set; } = "";
+        public string LocationDisplay { get; set; } = "";
+        public LocationKind LocationKind { get; set; }
+        public bool IsRegistry { get; set; }
+        public bool IsFolder { get; set; }
+    }
 
     public sealed class VtEntry
     {

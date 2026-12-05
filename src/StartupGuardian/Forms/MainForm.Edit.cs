@@ -26,13 +26,23 @@ public sealed partial class MainForm
         {
             var provider = _providers.OfType<RegistryProvider>().First();
             provider.Delete(item); // remove old value (may be disabled-prefixed)
-            var command = string.IsNullOrEmpty(dlg.ItemParameters) ? $"\"{dlg.ItemCommand}\"" : $"\"{dlg.ItemCommand}\" {dlg.ItemParameters}";
+            var command = BuildValue(dlg.ItemCommand, dlg.ItemParameters);
             provider.Add(dlg.ItemName, command, "", dlg.SelectedLocation);
             _state.Baseline.Remove(item.Key);
             _monitor.UpdateBaseline();
             RefreshItems();
         }
         catch (Exception ex) { MessageBox.Show(ex.Message, "Edit", MessageBoxButtons.OK, MessageBoxIcon.Error); }
+    }
+
+    /// <summary>Build the stored registry value. The command is ALWAYS stored wrapped in
+    /// quotation marks (task a) so image paths with spaces never get flagged "needs
+    /// quotes" afterwards. Already-quoted commands are kept as typed.</summary>
+    private static string BuildValue(string command, string parameters)
+    {
+        var c = command.Trim();
+        if (c.Length > 0 && !c.StartsWith("\"")) c = "\"" + c + "\"";
+        return string.IsNullOrEmpty(parameters) ? c : c + " " + parameters;
     }
 
     private void ShowAddDialog()
@@ -42,7 +52,7 @@ public sealed partial class MainForm
 
         try
         {
-            var command = string.IsNullOrEmpty(dlg.ItemParameters) ? $"\"{dlg.ItemCommand}\"" : $"\"{dlg.ItemCommand}\" {dlg.ItemParameters}";
+            var command = BuildValue(dlg.ItemCommand, dlg.ItemParameters);
             IStartupProvider provider = dlg.SelectedLocation switch
             {
                 LocationKind.StartupFolderUser or LocationKind.StartupFolderCommon => _providers.OfType<StartupFolderProvider>().First(),

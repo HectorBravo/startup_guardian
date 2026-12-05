@@ -17,17 +17,25 @@ public sealed partial class MainForm
         var miJumpImage = m.Items.Add("Jump to image", null, (_, _) => JumpToImage(ActiveView.SelectedItem));
         var miGoogle = m.Items.Add("Search image on Google", null, (_, _) => SearchImageOnGoogle(ActiveView.SelectedItem));
         ToolStripMenuItem? miJumpTask = null;
+        ToolStripMenuItem? miWhitelist = null;
         if (tabKey == "tasks")
         {
             m.Items.Add("-");
             miJumpTask = (ToolStripMenuItem)m.Items.Add("Jump to entry in Task Scheduler", null,
                 (_, _) => JumpToTaskInScheduler(ActiveView.SelectedItem));
         }
+        if (tabKey is "tasks" or "services") // task j: whitelist/un-whitelist from the menu
+        {
+            miWhitelist = (ToolStripMenuItem)m.Items.Add("Whitelist", null, (_, _) => ToggleWhitelist(ActiveView.SelectedItem));
+        }
         m.Items.Add("Delete", null, (_, _) => DeleteSelected());
         m.Opening += (_, _) =>
         {
             var it = ActiveView.SelectedItem;
             miEdit.Enabled = it != null && it.IsRegistry;
+            // Task k: you can only enable a disabled item and disable an enabled one.
+            miEnable.Enabled = it != null && !it.IsEnabled;
+            miDisable.Enabled = it != null && it.IsEnabled;
             miRun.Enabled = it != null && !it.FileNotFound && !string.IsNullOrEmpty(it.ImagePath);
             miVt.Enabled = it != null && it.Kind != PublisherKind.FileNotFound && !string.IsNullOrEmpty(it.FileHash);
             // Task (j): enabled for tasks only when the image file actually exists.
@@ -36,8 +44,25 @@ public sealed partial class MainForm
             miGoogle.Enabled = it != null;
             if (miJumpTask != null)
                 miJumpTask.Enabled = it != null && it.IsTask && !string.IsNullOrEmpty(it.TaskPath);
+            if (miWhitelist != null)
+            {
+                miWhitelist.Enabled = it != null;
+                miWhitelist.Text = it != null && it.Whitelisted ? "Un-whitelist" : "Whitelist";
+            }
         };
         return m;
+    }
+
+    /// <summary>Toggle whitelist state for a task/service: whitelisted items never
+    /// raise change alerts and show as whitelisted in the Whitelist column (task j).</summary>
+    private void ToggleWhitelist(StartupItem? item)
+    {
+        if (item == null) return;
+        if (!_state.Whitelisted.Remove(item.Key))
+            _state.Whitelisted[item.Key] = DateTime.Now.ToString("o");
+        item.Whitelisted = !_state.Whitelisted.ContainsKey(item.Key);
+        _state.Save();
+        ActiveView.Populate();
     }
 
     /// <summary>Task (l): Google-search the image file name (falls back to the entry title).</summary>
@@ -100,8 +125,12 @@ public sealed partial class MainForm
         try
         {
             if (enable) provider.Enable(item); else provider.Disable(item);
+            // Task l: update the row IN PLACE immediately instead of waiting for a
+            // full rescan cycle — the checkbox/menu takes effect instantly.
+            item.IsEnabled = enable;
             _monitor.UpdateBaseline();
-            RefreshItems();
+            ActiveView.Populate();
+            UpdateStatus();
         }
         catch (Exception ex) { MessageBox.Show(ex.Message, "Error", MessageBoxButtons.OK, MessageBoxIcon.Warning); }
     }

@@ -93,6 +93,8 @@ public sealed class StartupItem
     public DateTime? LastChange { get; set; }
     /// <summary>VirusTotal score e.g. "1/70"; "" if unchecked, "N/A" if no key, "…" if checking.</summary>
     public string VtScore { get; set; } = "";
+    /// <summary>True when the user whitelisted this task/service: change alerts are suppressed (task j).</summary>
+    public bool Whitelisted { get; set; }
 
     /// <summary>Last task run time (Scheduled Tasks tab).</summary>
     public string LastTaskRun { get; set; } = "";

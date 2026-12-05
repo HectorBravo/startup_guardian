@@ -214,6 +214,7 @@ public sealed class TabView
         "location" => it.LocationDisplay,
         "lastchange" => it.LastChange?.ToString("yyyy-MM-dd HH:mm") ?? "",
         "virus" => it.VtScore,
+        "whitelist" => it.Whitelisted ? "Yes" : "",
         "service" => it.ServiceName ?? "",
         "taskpath" => it.TaskPath ?? "",
         "lastrun" => FormatTime(it.LastTaskRun),
@@ -286,10 +287,20 @@ public sealed class TabView
         }
         Lv.Cursor = Cursors.Default;
         var it = Lv.HitTest(e.Location).Item?.Tag as StartupItem;
-        if (it != null && it.NeedsQuotes)
-            _hoverTip.SetToolTip(Lv, "The image path contains spaces but is NOT quoted in the command. Edit the entry and wrap the path in quotation marks.");
-        else
-            _hoverTip.SetToolTip(Lv, null);
+        // The color legend was removed (task d): explain the hovered row's color here.
+        string? tip = it switch
+        {
+            null => null,
+            _ when it.NeedsQuotes => "Image path contains spaces but is NOT quoted in the command. Edit the entry and wrap the path in quotation marks.",
+            _ when it.Kind == PublisherKind.FileNotFound => "File not found: the referenced image file no longer exists on disk.",
+            _ when it.Kind == PublisherKind.NotVerified => "Not verified: the publisher signature could not be verified. Review before enabling.",
+            _ when it.Kind == PublisherKind.Microsoft => "Microsoft: publisher signature verified as Microsoft.",
+            _ when it.Kind == PublisherKind.Other => "Verified: valid digital signature from a verified third-party publisher.",
+            _ => null,
+        };
+        if (it?.Whitelisted == true)
+            tip = (tip == null ? "" : tip + " ") + "Whitelisted: change alerts for this item are suppressed.";
+        _hoverTip.SetToolTip(Lv, tip);
     }
 
     private void OnMouseDown(object? sender, MouseEventArgs e)
